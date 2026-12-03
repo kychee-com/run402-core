@@ -4,9 +4,8 @@ import assert from "node:assert/strict";
 import { errors } from "./errors.js";
 import { runWithContext, type RunRequestContext } from "./runtime-context.js";
 
-// The slots the bundled entry wrapper creates on every invocation
-// (specs/run402/function-diagnostics.md "A caught error the runtime noted
-// travels the same side-channel"); errors.* writes into them.
+// The slots the bundled entry wrapper creates on every invocation (a caught
+// error and the test mark); errors.* writes into them.
 function withSlots<T>(fn: (ctx: { caughtError: { value: unknown }; testTraffic: { value: boolean } }) => T): T {
   const slots = { caughtError: { value: null as unknown }, testTraffic: { value: false } };
   return runWithContext(
