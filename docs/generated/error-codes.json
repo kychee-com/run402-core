@@ -1,7 +1,7 @@
 {
   "owner": "core",
   "repository": "kychee-com/run402-core",
-  "revision": "63779974eebd94e7e7ce6006ae5ab6fd7de6c80b",
+  "revision": "8583226386880a85be62522847eb4030c6938bfa",
   "sources": [
     {
       "source": "packages/functions/src/auth/errors.ts",
@@ -73,7 +73,7 @@
     },
     {
       "source": "packages/functions/src/runtime-context.ts",
-      "sourceDigest": "e52dd4e51db3dab23838c5112b71cbf91795c9d9cb739dac1a6e5fd265b3f6a6",
+      "sourceDigest": "bb6262559f43fc88b3600b626ae8c8a84b63e047dec21a055bf74a58f55a560a",
       "codes": [
         "R402_AUTH_ACTOR_HEADER_SPOOF",
         "R402_SDK_OUTSIDE_REQUEST_CONTEXT"
