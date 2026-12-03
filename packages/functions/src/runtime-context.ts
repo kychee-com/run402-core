@@ -98,6 +98,18 @@ export interface RunRequestContext {
    *  the store presence; either being false produces
    *  `R402_SDK_OUTSIDE_REQUEST_CONTEXT`. */
   active: { value: boolean };
+  /** Mutable ref the bundled entry wrapper creates: one error the request
+   *  caught (`errors.report`, or a framework's runtime). On a response of 500
+   *  or above the wrapper files it as the request's error. Absent outside
+   *  the wrapper. */
+  caughtError?: { value: unknown };
+  /** Mutable ref the bundled entry wrapper creates: the route the
+   *  framework matched, reported with a failure. Absent outside the wrapper. */
+  routePattern?: { value: string | null };
+  /** Mutable ref the bundled entry wrapper creates: `errors.markTest()` sets
+   *  it, and a failure of this request is then test traffic in the error
+   *  rollup. Absent outside the wrapper. */
+  testTraffic?: { value: boolean };
 }
 
 /** The shared ALS instance. Modules in @run402/functions read from

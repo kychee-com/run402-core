@@ -600,6 +600,27 @@ It is your judgement and is sent unchanged: omitted is stored as `info`, and the
 
 **Always `await` it (and every other side-channel call).** The function's sandbox freezes the moment your handler's response is returned — a fire-and-forget `void events.emit(...)` (or any un-awaited `fetch` to a webhook, analytics endpoint, etc.) is silently killed mid-flight and the event never lands. There is no error, no log, nothing: the request just evaporates with the freeze. If you don't want the caller's latency to include the emit, bound it instead of detaching it — `await` with a short `AbortSignal.timeout(...)` on hand-rolled calls — but never let the handler return before the side effect settles.
 
+## `errors.report(err)` and `errors.markTest()` — say why a request failed, and which requests are tests
+
+A function that throws is filed in the project's error groups (`run402 errors list`) with its error's name, message and stack. A function that catches an error and answers 500 or above itself hands the platform only the status: its group reads `POST /api/pay answered HTTP 502; the function reported no error to the gateway`. Report what you caught:
+
+```ts
+import { errors } from "@run402/functions";
+
+try {
+  return Response.json(await charge(order));
+} catch (err) {
+  errors.report(err);
+  return Response.json({ error: "payment provider unavailable" }, { status: 502 });
+}
+```
+
+The response is unchanged. The error travels beside it to the gateway, which files it as `kind: "uncaught"` under the error's own name and message, on the route the request matched, and writes the request's `function.error` log line. A report on a response below 500 files nothing. The first report of a request wins (the first error caught is usually the cause of the rest); `report` returns `{ noted: boolean }`, and `noted: false` means outside a request or already reported. A value that is not an `Error` is reported as an `Error` of its string form.
+
+`errors.markTest()` says the current request is a test: one of your app's own test accounts, a payment provider's test mode. A failure met only by test requests is still filed and counted (the release verdict and `--fail-on-new` see it), but its group is `test_only` and it is announced on the feed as `error_fingerprints_observed_in_tests` (severity `info`) instead of to the owner, until an ordinary request meets it. Requests made with a run402 test session (`POST /auth/v1/test-sessions`) are marked by the gateway already. It returns `{ marked: boolean }`.
+
+Neither call throws, so both are safe inside a `catch` block. Both need the deployed function wrapper; elsewhere (a local script, a unit test) they return `false`.
+
 ## `push.send(...)` — push notifications to your users' phones
 
 Send a notification to the phones and browsers signed up to your app, and to your own phone app's devices, from inside a deployed function. Needs Run402 Cloud: on a host without the push routes (Run402 Core) it throws `Run402PushError` with `code: "PUSH_UNSUPPORTED"`.
