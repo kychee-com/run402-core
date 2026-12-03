@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Depend on `@run402/functions` 4.25.0 (`errors.report` and `errors.markTest`).
 - A function's MCP tools (`functions.*.tools[]`, `@run402/release`) are part of a plan's identity: the target release digest covers them, a change to tools alone is a new release and not a no-op, and an empty list is the same release as none. Core carries tools in its releases and serves no MCP endpoint.
 
 - Consume the canonical Vite/Astro/hexadecimal static cache classifier from `@run402/release` 0.6.0; retained-public eligibility and one-hour deadlines are unchanged.
