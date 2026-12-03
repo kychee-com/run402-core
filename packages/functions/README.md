@@ -116,6 +116,36 @@ like `PostgREST error (406): single() got 0 rows`) — branch on the
 properties, not the message. Note the builder **throws** on errors; it never
 returns a supabase-style `{ data, error }` envelope.
 
+### `db().sqlBatch()` / `adminDb().sqlBatch()` — several statements, one request
+
+```ts
+const { results } = await db().sqlBatch([
+  { sql: "SELECT * FROM threads ORDER BY touched_at DESC LIMIT 50" },
+  { sql: "SELECT count(*)::int AS n FROM marks WHERE read_at IS NULL" },
+  { sql: "SELECT * FROM members WHERE family = $1", params: [family] },
+]);
+const [threads, unread, members] = results.map((r) => (r.status === "ok" ? r.rows : []));
+```
+
+`sqlBatch(statements, opts?)` posts 1 to 100 `{ sql, params? }` statements (each exactly one statement) to `/projects/v1/:project_id/sql/batch`: **one request, one database connection, one transaction**, where a `Promise.all` of `sql()` calls takes one of each per statement. `db().sqlBatch()` runs every statement as the request's end user (the identity and `group` of `db().sql()`; the result carries `actor` and `role`); `adminDb().sqlBatch()` runs as the service role.
+
+Which to reach for:
+
+- reads that **depend on each other** (the second needs the first's answer): one statement with a join or a CTE, through `sql()`. A batch cannot pass one statement's rows to the next.
+- statements that **do not depend on each other**: `sqlBatch()`.
+- a read several screens share: a SQL function or view in a migration.
+
+Returns `SqlBatchResult` (exported type): `{ status: "ok" | "partial", schema, transaction, results, warnings }`. Each `results[i]` is `{ index, status: "ok", command, rows, row_count, fields }` or `{ index, status: "error", code?, message }`.
+
+`opts.transaction`:
+
+- `"all"` (default): one transaction. The first failing statement rolls back every statement and the call throws `R402DbError` with `remote_code: "SQL_BATCH_STATEMENT_FAILED"` and the statement's index at `err.body.details.index`. When the call returns, every entry is `ok`.
+- `"each"`: every statement commits on its own. The call returns, and `status` is `"partial"` when any entry is `status: "error"`.
+
+A batch holds one of the project's few database connections for as long as it runs, so on Run402 Cloud **the whole batch gets the time one statement gets** (300 s on `adminDb()`, 15 s on `db()`), counted from its first statement. Past it, `"all"` throws `remote_code: "SQL_BATCH_TIME_LIMIT"` with nothing committed, and `"each"` keeps what committed and marks the statement that met the limit and every later one `code: "SQL_BATCH_TIME_LIMIT"`. Keep a slow statement out of a batch of quick ones. A batch whose function has gone (it hit its own timeout) starts no further statement.
+
+A batch that is not 1 to 100 statements throws before any request. A retryable refusal (`PROJECT_DATABASE_BUSY`, `PROJECT_WRITES_PAUSED`) is waited out inside the same 8-second budget as `sql()`.
+
 ### `adminDb().sql(query, params?)` — raw SQL, always BYPASSRLS
 
 For a statement on behalf of the request's visitor, use `db().sql()` above; this one runs as the service role and sees every row.

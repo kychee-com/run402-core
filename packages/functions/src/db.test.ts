@@ -1267,3 +1267,121 @@ describe("adminDb().sql() — waits out a retryable refusal (a deploy's write pa
     assert.equal(calls, 2);
   });
 });
+
+describe("sqlBatch() — several statements in one request", () => {
+  const envelope = {
+    status: "ok",
+    schema: "p0001",
+    transaction: "all",
+    results: [
+      { index: 0, status: "ok", command: "SELECT", rows: [{ id: 1 }], row_count: 1, fields: [{ name: "id", type: "int4" }] },
+      { index: 1, status: "ok", command: "SELECT", rows: [], row_count: 0, fields: [] },
+    ],
+    warnings: [],
+  };
+  let fetchCalls: { url: string; opts: RequestInit }[];
+  let answer: () => Response;
+
+  beforeEach(() => {
+    fetchCalls = [];
+    answer = () => new Response(JSON.stringify(envelope), { status: 200, headers: { "Content-Type": "application/json" } });
+    mock.method(globalThis, "fetch", async (url: string, opts: RequestInit) => {
+      fetchCalls.push({ url, opts });
+      return answer();
+    });
+  });
+
+  const headers = () => fetchCalls[0]!.opts.headers as Record<string, string>;
+  const body = () => JSON.parse(fetchCalls[0]!.opts.body as string) as Record<string, unknown>;
+  const two = [{ sql: "SELECT * FROM threads WHERE family = $1", params: [7] }, { sql: "SELECT count(*) FROM marks" }];
+
+  it("adminDb().sqlBatch() posts one request to /sql/batch with the service key and returns the envelope", async () => {
+    const result = await adminDb().sqlBatch(two);
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0]!.url, "https://test.run402.com/projects/v1/prj_test/sql/batch");
+    assert.equal(fetchCalls[0]!.opts.method, "POST");
+    assert.equal(headers().Authorization, "Bearer sk_test");
+    assert.equal(headers()["Content-Type"], "application/json");
+    assert.match(headers()["Run402-Client"]!, /^surface="function"/);
+    assert.ok(headers()["Run402-Connection-Wait-Ms"] !== undefined && headers().Prefer !== undefined, "the same wait headers as sql()");
+    assert.deepEqual(body(), { statements: two, transaction: "all" });
+    assert.deepEqual(result, envelope);
+  });
+
+  it("db().sqlBatch() adds as_actor and the group, as db().sql() does", async () => {
+    await db({ group: "2" }).sqlBatch(two, { transaction: "each" });
+    assert.deepEqual(body(), { statements: two, transaction: "each", as_actor: true, group: "2" });
+    assert.equal("x-run402-actor-token" in headers(), false, "no actor token outside a request context");
+  });
+
+  it("db().sqlBatch() forwards the request's actor token", async () => {
+    const { runWithContext } = await import("./runtime-context.js");
+    await runWithContext(
+      { request: { headers: { "x-run402-actor-token": "tok_actor" } } } as never,
+      async () => { await db().sqlBatch(two); },
+    );
+    assert.equal(headers()["x-run402-actor-token"], "tok_actor");
+  });
+
+  it("refuses a batch that is not 1 to 100 statements, or an unknown transaction, before any request", async () => {
+    const many = Array.from({ length: 101 }, () => ({ sql: "SELECT 1" }));
+    for (const bad of [[], many, "SELECT 1" as never]) {
+      const err = (await catchThrown(async () => adminDb().sqlBatch(bad))) as Error;
+      assert.match(err.message, /1 to 100/);
+    }
+    const err = (await catchThrown(async () => db().sqlBatch(two, { transaction: "some" as never }))) as Error;
+    assert.match(err.message, /"all" or "each"/);
+    assert.equal(fetchCalls.length, 0);
+  });
+
+  it("all: a failing statement throws the gateway's code and its index", async () => {
+    answer = () => new Response(
+      JSON.stringify({ code: "SQL_BATCH_STATEMENT_FAILED", message: "Statement 1 failed", retryable: false, safe_to_retry: true, details: { index: 1, transaction: "all" } }),
+      { status: 400, headers: { "Content-Type": "application/json" } },
+    );
+    const err = (await catchThrown(() => adminDb().sqlBatch(two))) as InstanceType<typeof R402DbError>;
+    assert.equal(err.code, "R402_DB_SQL_ERROR");
+    assert.equal(err.status, 400);
+    assert.equal(err.remote_code, "SQL_BATCH_STATEMENT_FAILED");
+    assert.equal((err.body as { details: { index: number } }).details.index, 1);
+    assert.equal(fetchCalls.length, 1, "not retried");
+  });
+
+  it("each: a partial batch returns, and its entries say how each statement went", async () => {
+    const partial = { ...envelope, status: "partial", transaction: "each", results: [envelope.results[0], { index: 1, status: "error", code: "SQL_BATCH_TIME_LIMIT", message: "Not run" }] };
+    answer = () => new Response(JSON.stringify(partial), { status: 200 });
+    const result = await db().sqlBatch(two, { transaction: "each" });
+    assert.equal(result.status, "partial");
+    const failed = result.results[1]!;
+    assert.ok(failed.status === "error" && failed.code === "SQL_BATCH_TIME_LIMIT");
+  });
+
+  it("a 2xx that is not the batch envelope throws R402_DB_SQL_RESULT_SHAPE naming results", async () => {
+    answer = () => new Response(JSON.stringify({ status: "ok", rows: [] }), { status: 200 });
+    const err = (await catchThrown(() => adminDb().sqlBatch(two))) as InstanceType<typeof R402DbError>;
+    assert.equal(err.code, "R402_DB_SQL_RESULT_SHAPE");
+    assert.match(err.message, /expected envelope \{ results: \[\.\.\.\] \}/);
+  });
+
+  it("waits out a busy database inside the function budget", async () => {
+    mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    let calls = 0;
+    answer = () => (++calls === 1
+      ? new Response(
+          JSON.stringify({ code: "PROJECT_DATABASE_BUSY", retryable: true, safe_to_retry: true, mutation_state: "none", details: { retry_after_seconds: 1 } }),
+          { status: 503, headers: { "Retry-After": "1", "Content-Type": "application/json" } },
+        )
+      : new Response(JSON.stringify(envelope), { status: 200 }));
+    const pending = db().sqlBatch(two);
+    let settled = false;
+    pending.then(() => { settled = true; }, () => { settled = true; });
+    for (let i = 0; i < 200 && !settled; i++) {
+      await new Promise((r) => setImmediate(r));
+      mock.timers.tick(250);
+    }
+    const result = await pending;
+    mock.timers.reset();
+    assert.equal(result.results.length, 2);
+    assert.equal(calls, 2);
+  });
+});

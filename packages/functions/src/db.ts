@@ -67,9 +67,9 @@ export class R402DbError extends Error {
   readonly remote_code: string | null;
   /** Full response body preserved for debugging — parsed object, or raw string when unparseable. */
   readonly body: unknown;
-  /** `adminDb().sql()` only, when a retryable refusal outlasted the budget: requests sent. */
+  /** A SQL call (`sql()`, `sqlBatch()`) only, when a retryable refusal outlasted the budget: requests sent. */
   attempts?: number;
-  /** `adminDb().sql()` only, when a retryable refusal outlasted the budget: milliseconds spent waiting (0 when there was no time to repeat it). */
+  /** A SQL call only, when a retryable refusal outlasted the budget: milliseconds spent waiting (0 when there was no time to repeat it). */
   waited_ms?: number;
   readonly docs = "https://run402.com/errors/#R402_DB_ERROR";
 
@@ -154,11 +154,11 @@ function describeBodyShape(body: unknown): string {
  * low-cardinality shape description (top-level type / keys); the full body
  * rides on `body`.
  */
-function buildSqlResultShapeError(status: number, body: unknown): R402DbError {
+function buildSqlResultShapeError(status: number, body: unknown, listKey: "rows" | "results" = "rows"): R402DbError {
   const shape = describeBodyShape(body);
   return new R402DbError(
     "R402_DB_SQL_RESULT_SHAPE",
-    `SQL result shape (${status}): expected envelope { rows: [...] }, got ${shape}`,
+    `SQL result shape (${status}): expected envelope { ${listKey}: [...] }, got ${shape}`,
     {
       status,
       trace_id:
@@ -438,16 +438,18 @@ function bareBearer(authorization: string | undefined): string | undefined {
 }
 
 /**
- * Run one request against `POST /projects/v1/:project_id/sql` with the
- * project's service key and map the answer the one way both SQL clients
- * share: a non-2xx throws `R402_DB_SQL_ERROR`, a 2xx that is not the
- * `{ rows: [...] }` envelope throws `R402_DB_SQL_RESULT_SHAPE`.
+ * Run one request against `POST /projects/v1/:project_id/sql` (or its
+ * `/batch`) with the project's service key and map the answer the one way
+ * every SQL call shares (D-project-sql-endpoint-37): a non-2xx throws
+ * `R402_DB_SQL_ERROR`, a 2xx that is not the route's envelope (`{ rows: [...] }`,
+ * or `{ results: [...] }` for a batch) throws `R402_DB_SQL_RESULT_SHAPE`.
  */
-async function requestSql(
+async function requestSql<T = AdminSqlResult>(
   serviceKey: string,
-  init: { headers?: Record<string, string>; contentType: string; body: string },
-): Promise<AdminSqlResult> {
-  const url = `${config.API_BASE}/projects/v1/${config.PROJECT_ID}/sql`;
+  init: { headers?: Record<string, string>; contentType: string; body: string; batch?: boolean },
+): Promise<T> {
+  const listKey = init.batch ? "results" : "rows";
+  const url = `${config.API_BASE}/projects/v1/${config.PROJECT_ID}/sql${init.batch ? "/batch" : ""}`;
   const send = (connectionWaitMs: number) => fetch(url, {
     method: "POST",
     headers: {
@@ -472,11 +474,38 @@ async function requestSql(
     body === null ||
     typeof body !== "object" ||
     Array.isArray(body) ||
-    !Array.isArray((body as Record<string, unknown>).rows)
+    !Array.isArray((body as Record<string, unknown>)[listKey])
   ) {
-    throw buildSqlResultShapeError(res.status, body);
+    throw buildSqlResultShapeError(res.status, body, listKey);
   }
-  return body as AdminSqlResult;
+  return body as T;
+}
+
+/** The most statements one batch may carry (the gateway's limit). */
+const SQL_BATCH_MAX_STATEMENTS = 100;
+
+/**
+ * The JSON body of a batch, checked before any request: 1 to 100 statements,
+ * each `{ sql, params? }`, and `transaction` one of `"all"` | `"each"`.
+ */
+function sqlBatchBody(
+  caller: "db().sqlBatch()" | "adminDb().sqlBatch()",
+  statements: SqlBatchStatement[],
+  opts: SqlBatchOptions | undefined,
+  actor: Record<string, unknown>,
+): string {
+  if (!Array.isArray(statements) || statements.length === 0 || statements.length > SQL_BATCH_MAX_STATEMENTS) {
+    throw new Error(`${caller} takes an array of 1 to ${SQL_BATCH_MAX_STATEMENTS} { sql, params? } statements.`);
+  }
+  const transaction = opts?.transaction ?? "all";
+  if (transaction !== "all" && transaction !== "each") {
+    throw new Error(`${caller}: transaction must be "all" or "each".`);
+  }
+  return JSON.stringify({
+    statements: statements.map((st) => ({ sql: st.sql, ...(Array.isArray(st.params) ? { params: st.params } : {}) })),
+    transaction,
+    ...actor,
+  });
 }
 
 /**
@@ -527,6 +556,26 @@ interface CallerDbClient {
    * injects it); without it this throws before any request.
    */
   sql(query: string, params?: unknown[]): Promise<AdminSqlResult>;
+  /**
+   * Run several statements as the request's end user in ONE request, one
+   * database connection and one actor transaction: the reads of a screen
+   * that do not depend on each other.
+   *
+   * ```ts
+   * const { results } = await db().sqlBatch([
+   *   { sql: "SELECT * FROM threads ORDER BY touched_at DESC LIMIT 50" },
+   *   { sql: "SELECT count(*) FROM marks WHERE read_at IS NULL" },
+   *   { sql: "SELECT * FROM members WHERE family = $1", params: [family] },
+   * ]);
+   * const [threads, unread, members] = results.map((r) => (r.status === "ok" ? r.rows : []));
+   * ```
+   *
+   * Identity, `group`, errors and the wait on a retryable refusal are those
+   * of `db().sql()`; the result adds `actor` and `role`. See
+   * {@link AdminDbClient.sqlBatch} for the transaction modes, the limits and
+   * which of a join, a batch or a SQL function fits your reads.
+   */
+  sqlBatch(statements: SqlBatchStatement[], opts?: SqlBatchOptions): Promise<SqlBatchResult>;
 }
 
 function isRequest(value: Request | DbOptions): value is Request {
@@ -615,7 +664,77 @@ export function db(reqOrOpts?: Request | DbOptions): CallerDbClient {
         }),
       });
     },
+    sqlBatch(statements: SqlBatchStatement[], opts?: SqlBatchOptions): Promise<SqlBatchResult> {
+      if (!config.SERVICE_KEY) {
+        throw new Error(
+          "db().sqlBatch() requires RUN402_SERVICE_KEY in the Lambda environment: " +
+            "it posts the service key with as_actor: true so every statement runs as the request's user. " +
+            "Redeploy this function via the gateway to pick up the env var.",
+        );
+      }
+      const actorToken = bareBearer(authorization);
+      return requestSql<SqlBatchResult>(config.SERVICE_KEY, {
+        ...(actorToken !== undefined ? { headers: { [DATA_PLANE_ACTOR_TOKEN_HEADER]: actorToken } } : {}),
+        contentType: "application/json",
+        batch: true,
+        body: sqlBatchBody("db().sqlBatch()", statements, opts, { as_actor: true, ...(group !== undefined ? { group } : {}) }),
+      });
+    },
   };
+}
+
+/** One statement of a `sqlBatch` call: exactly one SQL statement and its parameters. */
+export interface SqlBatchStatement {
+  sql: string;
+  params?: unknown[];
+}
+
+export interface SqlBatchOptions {
+  /**
+   * `"all"` (default): one transaction; the first failing statement rolls
+   * back every statement and the call throws. `"each"`: every statement in
+   * its own transaction; a failure is reported in its entry and later
+   * statements still run.
+   */
+  transaction?: "all" | "each";
+}
+
+/** One statement's outcome, at its `index` in the batch. */
+export type SqlBatchStatementResult =
+  | {
+      index: number;
+      status: "ok";
+      command: string | null;
+      /** SELECT rows, and RETURNING rows for a write. */
+      rows: Record<string, unknown>[];
+      row_count: number;
+      fields: { name: string; type: string }[];
+    }
+  | {
+      index: number;
+      status: "error";
+      /** The gateway's code when the failure has one, such as `SQL_BATCH_TIME_LIMIT` or `REST_PERMISSION_DENIED`. */
+      code?: string;
+      message: string;
+    };
+
+/**
+ * The gateway's batch envelope, returned verbatim by `db().sqlBatch()` and
+ * `adminDb().sqlBatch()` (snake_case, the wire contract). `status` is
+ * `"partial"` when a statement failed under `transaction: "each"`.
+ */
+export interface SqlBatchResult {
+  status: "ok" | "partial";
+  /** The project's backing schema slot (e.g. "p0005"). */
+  schema: string;
+  transaction: "all" | "each";
+  /** One entry per statement, in order. */
+  results: SqlBatchStatementResult[];
+  warnings: { code: string; message: string; severity?: string; next_actions: unknown[] }[];
+  /** `db().sqlBatch()` only: the end user the batch ran as, or `null`. */
+  actor?: { user_id: string } | null;
+  /** `db().sqlBatch()` only: `"authenticated"` or `"anon"`. */
+  role?: "authenticated" | "anon";
 }
 
 /**
@@ -687,6 +806,45 @@ interface AdminDbClient {
    * non-empty array whenever the query uses placeholders.
    */
   sql(query: string, params?: unknown[]): Promise<AdminSqlResult>;
+  /**
+   * Run several statements in ONE request and one database connection
+   * (`POST /projects/v1/:project_id/sql/batch`), always BYPASSRLS. For
+   * statements on behalf of the request's visitor use `db().sqlBatch()`.
+   *
+   * ```ts
+   * const { results } = await adminDb().sqlBatch([
+   *   { sql: "INSERT INTO audit (event) VALUES ($1)", params: ["sweep"] },
+   *   { sql: "DELETE FROM sessions WHERE expires_at < now()" },
+   * ]);
+   * ```
+   *
+   * Which to reach for:
+   * - reads that DEPEND on each other (the second needs the first's answer):
+   *   one statement with a join or a CTE, through `sql()`;
+   * - statements that do NOT depend on each other: `sqlBatch()`;
+   * - a read several screens share: a SQL function or view in a migration.
+   *
+   * `opts.transaction`:
+   * - `"all"` (default) — one transaction. The first failing statement rolls
+   *   back every statement and the call throws `R402DbError` with
+   *   `remote_code: "SQL_BATCH_STATEMENT_FAILED"` and the statement's index
+   *   at `err.body.details.index`. On return every entry is `status: "ok"`.
+   * - `"each"` — every statement commits on its own. The call returns;
+   *   `status` is `"partial"` when any entry is `status: "error"`.
+   *
+   * Limits: 1 to 100 statements (checked before any request), each exactly
+   * one statement. A batch holds one of the project's few database
+   * connections for as long as it runs, so the whole batch gets the time
+   * ONE statement gets (300 s here, 15 s on `db().sqlBatch()`): past it,
+   * `"all"` throws `remote_code: "SQL_BATCH_TIME_LIMIT"` with nothing
+   * committed, and `"each"` marks the statement that met the limit and every
+   * later one with `code: "SQL_BATCH_TIME_LIMIT"`. Keep slow statements out
+   * of a batch of quick ones.
+   *
+   * The result is the gateway envelope ({@link SqlBatchResult}); a retryable
+   * refusal is waited out exactly as `sql()` does.
+   */
+  sqlBatch(statements: SqlBatchStatement[], opts?: SqlBatchOptions): Promise<SqlBatchResult>;
 }
 
 /**
@@ -792,6 +950,13 @@ export function adminDb(): AdminDbClient {
       return requestSql(serviceKey, {
         contentType: hasParams ? "application/json" : "text/plain",
         body: hasParams ? JSON.stringify({ sql: query, params }) : query,
+      });
+    },
+    sqlBatch(statements: SqlBatchStatement[], opts?: SqlBatchOptions): Promise<SqlBatchResult> {
+      return requestSql<SqlBatchResult>(serviceKey, {
+        contentType: "application/json",
+        batch: true,
+        body: sqlBatchBody("adminDb().sqlBatch()", statements, opts, {}),
       });
     },
   };
