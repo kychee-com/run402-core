@@ -274,6 +274,20 @@ describe("email.send — subsequent calls use cached mailboxId (no re-discover)"
     assert.deepEqual(result.bcc, [{ address: "archive@example.com", status: "sent", bounce_type: null }]);
   });
 
+  it("passes attachments, inline images included, through unchanged", async () => {
+    let body: Record<string, unknown> = {};
+    mock.method(globalThis, "fetch", async (_url: string, opts: RequestInit) => {
+      body = JSON.parse(opts.body as string);
+      return new Response(JSON.stringify({ message_id: "msg_006" }), { status: 201 });
+    });
+    const attachments = [
+      { filename: "family.jpg", content_base64: "/9j/4A==", content_id: "family-photo" },
+      { filename: "testimony.pdf", content_base64: "JVBERi0=", content_type: "application/pdf" },
+    ];
+    await email.send({ to: "user@example.com", subject: "Found", html: '<img src="cid:family-photo">', attachments });
+    assert.deepEqual(body.attachments, attachments);
+  });
+
   it("throws on send failure", async () => {
     mock.method(globalThis, "fetch", async () =>
       new Response(JSON.stringify({ error: "over quota" }), { status: 429 }),

@@ -166,6 +166,14 @@ function validateAttachments(value: unknown): NormalizedAttachment[] {
       throw new EmailValidationError(`attachments[${index}] must be an object`, `attachments[${index}]`);
     }
     const record = entry as Record<string, unknown>;
+    // Refused, never ignored: an ignored content_id would send the image as a
+    // plain attachment, below the message, and report success.
+    if (record.content_id !== undefined) {
+      throw new EmailValidationError(
+        `attachments[${index}].content_id (inline images) is not supported by Run402 Core outbound email yet`,
+        `attachments[${index}].content_id`,
+      );
+    }
     const filename = sanitizeAttachmentFilename(record.filename, index);
     const contentType = validateAttachmentContentType(record.content_type, index);
     const contentBase64 = expectString(record.content_base64, `attachments[${index}].content_base64`);

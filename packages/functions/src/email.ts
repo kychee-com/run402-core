@@ -10,8 +10,27 @@ interface EmailRawEnvelope {
   bcc?: string | string[];
   subject: string;
   from_name?: string;
+  /**
+   * Files sent with the message, passed to the platform unchanged. An entry
+   * naming `content_id` is an inline image, shown in the body where the html
+   * says `<img src="cid:<content_id>">`. The platform owns every rule (how
+   * many, how large, which types, and that the html and the inline images
+   * agree) and answers a mistake with a 400 that this helper throws as
+   * `Run402EmailPlatformError`, with its `code`, `details` and `next_actions`.
+   */
+  attachments?: EmailAttachment[];
   template?: never;
   variables?: never;
+}
+
+/** A file sent with a raw message: its bytes in base64. */
+export interface EmailAttachment {
+  filename: string;
+  content_base64: string;
+  /** The file's MIME type. Optional: an inline image without one takes the type its bytes show. */
+  content_type?: string;
+  /** Makes this an inline image, shown in the html as `cid:<content_id>`. */
+  content_id?: string;
 }
 
 /** A raw message: a subject and at least one of `text` and `html`. */
@@ -228,6 +247,7 @@ export const email = (() => {
         body.subject = (opts as EmailRawOptions).subject;
         body.html = (opts as EmailRawOptions).html;
         if ((opts as EmailRawOptions).text) body.text = (opts as EmailRawOptions).text;
+        if ((opts as EmailRawOptions).attachments !== undefined) body.attachments = (opts as EmailRawOptions).attachments;
       }
       if (opts.from_name) body.from_name = opts.from_name;
       const res = await fetch(config.API_BASE + "/mailboxes/v1/" + mbxId + "/messages", {

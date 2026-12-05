@@ -4349,5 +4349,19 @@ test("raw sends refuse bcc, cc and from_address before any provider call", async
     assert.equal(refused.status, 400, field);
     assert.match(JSON.stringify(refused.body), new RegExp(`${field} is not supported`));
   }
+  // An inline image (an attachment naming content_id) is refused the same way.
+  const inline = await coreGatewayResponse({
+    method: "POST",
+    pathname: `/mailboxes/v1/${mailboxId}/messages`,
+    headers: { authorization: `Bearer ${project.service_key}` },
+    body: {
+      to: "signer@example.net",
+      subject: "Hi",
+      html: '<img src="cid:p">',
+      attachments: [{ filename: "p.png", content_base64: Buffer.from("GIF89a").toString("base64"), content_type: "image/gif", content_id: "p" }],
+    },
+  }, runtime);
+  assert.equal(inline.status, 400);
+  assert.match(JSON.stringify(inline.body), /attachments\[0\]\.content_id \(inline images\) is not supported/);
   assert.equal(emailProvider.sent.length, 0);
 });
