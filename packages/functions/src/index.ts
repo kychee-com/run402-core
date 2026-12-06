@@ -1,4 +1,5 @@
 export { db, adminDb, QueryBuilder, R402DbError } from "./db.js";
+export { Run402ApiError } from "./api-error.js";
 export type {
   R402DbErrorCode,
   AdminSqlResult,
