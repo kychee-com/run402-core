@@ -1,7 +1,7 @@
 {
   "owner": "core",
   "repository": "kychee-com/run402-core",
-  "revision": "8583226386880a85be62522847eb4030c6938bfa",
+  "revision": "7c6f942c70f745eb3076bbef3a19adfb1da99154",
   "sources": [
     {
       "source": "packages/functions/src/auth/errors.ts",
@@ -30,14 +30,14 @@
     },
     {
       "source": "packages/functions/src/auth/index.ts",
-      "sourceDigest": "52729a264a1a6e243234be2a9152120062550efd85c72f3073b06bc21d10ad6d",
+      "sourceDigest": "dcedbe71c7d7b3eae41b34af4b19ecc87251e202496bc348e9f1be4562ddeb83",
       "codes": [
         "R402_AUTH_FRESHNESS_REQUIRED"
       ]
     },
     {
       "source": "packages/functions/src/cache.ts",
-      "sourceDigest": "f2d1e2ae6b59824be4b2741a7cb5b27cc750552c40e1d0525dc79fde4f90c38f",
+      "sourceDigest": "9a83d7e80b5b7b5edb19a8d68bb483920b6be28fa9c0bd211622e54ce47cb04c",
       "codes": [
         "R402_CACHE_INVALIDATION_HOST_FORBIDDEN",
         "R402_CACHE_INVALIDATION_HOST_REQUIRED"
@@ -45,7 +45,7 @@
     },
     {
       "source": "packages/functions/src/db.ts",
-      "sourceDigest": "14c725c968eedfd95ba0751e341be8ac34a0101510091868e4cb8e8b536a2832",
+      "sourceDigest": "dc73e121922cc6e01f821f706eaccfe6bd59551f09981ea4afbfd956b25d4cdc",
       "codes": [
         "R402_DB_QUERY_ERROR",
         "R402_DB_SQL_ERROR",
@@ -54,7 +54,7 @@
     },
     {
       "source": "packages/functions/src/function-runs.ts",
-      "sourceDigest": "a32954204bc28744ed4664c24411bbd828e0f93dec47bb14a7957b259b4c9fc6",
+      "sourceDigest": "a0ea825bc3019ead7d86ae75d5425092629a07517dd342362b5380eed069639d",
       "codes": [
         "R402_FUNCTION_RUN_INVALID_INPUT",
         "R402_FUNCTION_RUN_MISSING_CONTEXT"
@@ -62,7 +62,7 @@
     },
     {
       "source": "packages/functions/src/payment.ts",
-      "sourceDigest": "b00e97ee38ec844ce88c5db1f44875eb5c2c86e694ac156091fa09fee941ca22",
+      "sourceDigest": "c387549816ed432292b99f1679b932b943e975fcea3385816c2d8ffc92c08b1b",
       "codes": [
         "R402_PAYMENT_FULFILLMENT_CONTEXT_EXPIRED",
         "R402_PAYMENT_FULFILLMENT_DIRECTIVE_INVALID",
@@ -73,7 +73,7 @@
     },
     {
       "source": "packages/functions/src/runtime-context.ts",
-      "sourceDigest": "bb6262559f43fc88b3600b626ae8c8a84b63e047dec21a055bf74a58f55a560a",
+      "sourceDigest": "59ef286374c90ce06387201665229a7eba35bba6d8c81e8832e9b0def2b829d6",
       "codes": [
         "R402_AUTH_ACTOR_HEADER_SPOOF",
         "R402_SDK_OUTSIDE_REQUEST_CONTEXT"
