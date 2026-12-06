@@ -304,6 +304,7 @@ const PATH_NOT_FOUND = "APP_REPO_PATH_NOT_FOUND";
 function collectionPath(): string {
   const projectId = config.PROJECT_ID;
   if (!projectId) {
+    // local-check: local_state — RUN402_PROJECT_ID is the function's own environment
     throw new R402AppRepoError(
       "PROJECT_ID_MISSING",
       "app repos: RUN402_PROJECT_ID is not set; this helper runs inside a deployed function (or set it for local runs)",
@@ -549,6 +550,7 @@ function parseJson<T>(name: string, path: string, bytes: Uint8Array | null): T |
   try {
     return JSON.parse(decoder.decode(bytes)) as T;
   } catch (err) {
+    // local-check: sdk_normalization — the helper parses the file it read, and it is not JSON
     throw new R402AppRepoError("APP_REPO_INVALID_JSON", `app repos: ${name}:${path} is not valid JSON (${(err as Error).message})`, {
       details: { repo_name: name, path },
     });

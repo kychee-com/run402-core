@@ -21,6 +21,7 @@ const {
   retryableFunctionRunError,
   Run402FunctionRunContextError,
   Run402FunctionRunInputError,
+  Run402FunctionRunPlatformError,
   runWithContext,
 } = await import("./index.js");
 
@@ -259,7 +260,7 @@ describe("functions.runs.create", () => {
     assert.equal(lastFetchUrl, "");
   });
 
-  it("rejects missing idempotency and ambiguous delay before fetching", async () => {
+  it("rejects missing idempotency and both delay and delaySeconds before fetching", async () => {
     await runWithContext(activeContext(), async () => {
       await assert.rejects(
         () => functions.runs.create("worker", { eventType: "x" }),
@@ -270,11 +271,55 @@ describe("functions.runs.create", () => {
           eventType: "x",
           idempotencyKey: "x",
           delay: "10m",
-          runAt: "2026-07-01T12:10:00.000Z",
+          delaySeconds: 600,
         }),
         Run402FunctionRunInputError,
       );
     });
     assert.equal(lastFetchUrl, "");
+  });
+
+  it("sends runAt with delay on, and throws the gateway's refusal with its details", async () => {
+    mock.method(globalThis, "fetch", async (url: string, opts: RequestInit) => {
+      lastFetchUrl = url;
+      lastFetchOpts = opts;
+      return new Response(JSON.stringify({
+        code: "invalid_function_run_request",
+        message: "run_at and delay_seconds are mutually exclusive",
+        details: { fields: ["run_at", "delay_seconds"] },
+        next_actions: [{ action: "drop_one" }],
+      }), { status: 400, headers: { "Content-Type": "application/json" } });
+    });
+    const err = await runWithContext(activeContext(), async () =>
+      functions.runs.create("worker", {
+        eventType: "x",
+        idempotencyKey: "x",
+        delay: "10m",
+        runAt: "2026-07-01T12:10:00.000Z",
+      }).then(() => assert.fail("expected a refusal"), (e: unknown) => e));
+    assert.ok(err instanceof Run402FunctionRunPlatformError);
+    assert.equal(err.status, 400);
+    assert.equal(err.code, "invalid_function_run_request");
+    assert.deepEqual(err.details, { fields: ["run_at", "delay_seconds"] });
+    assert.deepEqual(err.next_actions, [{ action: "drop_one" }]);
+    assert.match(err.message, /^Function run creation failed \(400\): run_at and delay_seconds/);
+    const body = JSON.parse(lastFetchOpts.body as string) as Record<string, unknown>;
+    assert.equal(body.run_at, "2026-07-01T12:10:00.000Z");
+    assert.equal(body.delay_seconds, 600);
+  });
+
+  it("sends an expiry before the run time and a negative delay on for the gateway to judge", async () => {
+    await runWithContext(activeContext(), async () => {
+      await functions.runs.create("worker", {
+        eventType: "x",
+        idempotencyKey: "x",
+        runAt: "2026-07-01T12:10:00.000Z",
+        expiresAt: "2026-07-01T12:00:00.000Z",
+      });
+      const body = JSON.parse(lastFetchOpts.body as string) as Record<string, unknown>;
+      assert.equal(body.expires_at, "2026-07-01T12:00:00.000Z");
+      await functions.runs.create("worker", { eventType: "x", idempotencyKey: "x", delaySeconds: -5 });
+      assert.equal((JSON.parse(lastFetchOpts.body as string) as Record<string, unknown>).delay_seconds, -5);
+    });
   });
 });

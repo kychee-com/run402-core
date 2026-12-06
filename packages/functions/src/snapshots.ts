@@ -254,6 +254,7 @@ function requireId(value: unknown, field: string): string {
 function collectionPath(): string {
   const projectId = config.PROJECT_ID;
   if (!projectId) {
+    // local-check: local_state — RUN402_PROJECT_ID is the function's own environment
     throw new R402SnapshotsError(
       "PROJECT_ID_MISSING",
       "snapshots: RUN402_PROJECT_ID is not set; this helper runs inside a deployed function (or set it for local runs)",
@@ -293,21 +294,25 @@ async function request<T>(method: "GET" | "POST" | "DELETE", path: string, body?
     }
   }
   if (res.ok) return parsed as T;
+  const obj = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  const details = obj.details && typeof obj.details === "object" ? (obj.details as Record<string, unknown>) : null;
+  const next_actions = Array.isArray(obj.next_actions) ? (obj.next_actions as SnapshotNextAction[]) : [];
   if (looksLikeMissingRoute(res.status, parsed)) {
+    // gateway-refusal — the host answered that it serves no snapshot routes
     throw new R402SnapshotsError(
       "SNAPSHOTS_UNSUPPORTED",
       "snapshots: this host does not support project snapshots (Run402 Cloud does; Run402 Core does not)",
-      { status: res.status, body: parsed },
+      { status: res.status, details, next_actions, body: parsed },
     );
   }
-  const obj = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
   const code = typeof obj.code === "string" ? obj.code : `HTTP_${res.status}`;
   const message =
     typeof obj.message === "string" ? obj.message : typeof obj.error === "string" ? obj.error : `HTTP ${res.status}`;
+  // gateway-refusal — the gateway's refusal, its code, details and next_actions carried on the error
   throw new R402SnapshotsError(code, `snapshots: ${message}`, {
     status: res.status,
-    details: obj.details && typeof obj.details === "object" ? (obj.details as Record<string, unknown>) : null,
-    next_actions: Array.isArray(obj.next_actions) ? (obj.next_actions as SnapshotNextAction[]) : [],
+    details,
+    next_actions,
     body: parsed,
   });
 }

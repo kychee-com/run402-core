@@ -309,9 +309,11 @@ export class Run402OutsideRequestContextError extends Error {
 export function requireActiveContext(sdkFunction: string): RunRequestContext {
   const ctx = als.getStore();
   if (ctx === undefined) {
+    // local-check: local_state — no request context is active in this async scope
     throw new Run402OutsideRequestContextError(sdkFunction, "no_context");
   }
   if (!ctx.active.value) {
+    // local-check: local_state — the request context has ended
     throw new Run402OutsideRequestContextError(sdkFunction, "context_inactive");
   }
   return ctx;

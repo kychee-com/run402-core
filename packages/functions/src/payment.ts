@@ -46,6 +46,7 @@ function fulfilled(response: Response): Response {
   const context = requireActiveContext("payment.fulfilled");
   taintCacheBypass();
   if (context.invocationKind !== "routed_http") {
+    // local-check: local_state — the active context says this is not a routed HTTP invocation
     throw new Run402PaymentFulfillmentError(
       "R402_PAYMENT_FULFILLMENT_OUTSIDE_ROUTED_REQUEST",
       "payment.fulfilled() is only valid in a routed HTTP function.",
@@ -55,6 +56,7 @@ function fulfilled(response: Response): Response {
     header(context.request.headers, MERCHANT_RECEIPT_MODE_HEADER) !==
     "on_fulfillment"
   ) {
+    // local-check: local_state — the request being served did not opt into receipt on fulfillment
     throw new Run402PaymentFulfillmentError(
       "R402_PAYMENT_FULFILLMENT_RECEIPT_NOT_ENABLED",
       "This route did not opt into pricing.receipt: \"on_fulfillment\".",
@@ -62,6 +64,7 @@ function fulfilled(response: Response): Response {
   }
   const paymentContext = getRoutedPaymentContext(context.request.headers);
   if (!paymentContext) {
+    // local-check: local_state — the request being served carries no confirmed settlement context
     throw new Run402PaymentFulfillmentError(
       "R402_PAYMENT_FULFILLMENT_UNSETTLED",
       "No confirmed x402 settlement context is available.",
@@ -69,12 +72,14 @@ function fulfilled(response: Response): Response {
   }
   const expiresAt = Date.parse(paymentContext.contextExpiresAt ?? "");
   if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    // local-check: local_state — the request's settlement context has expired
     throw new Run402PaymentFulfillmentError(
       "R402_PAYMENT_FULFILLMENT_CONTEXT_EXPIRED",
       "The confirmed payment context has expired.",
     );
   }
   if (!(response instanceof Response)) {
+    // local-check: argument — the call must hand over a Web Response to mark
     throw new TypeError("payment.fulfilled(response) requires a Web Response.");
   }
 
@@ -123,6 +128,7 @@ export function consumeMerchantFulfillmentDirective(
   response: RoutedHttpResponseV1,
 ): RoutedHttpResponseV1 {
   if (response.fulfillment !== undefined) {
+    // local-check: protects_local — a fulfillment claim releases a payment, so only payment.fulfilled() may make one
     throw new Run402PaymentFulfillmentError(
       "R402_PAYMENT_FULFILLMENT_DIRECTIVE_INVALID",
       "Function responses may carry fulfillment only through payment.fulfilled().",
@@ -140,6 +146,7 @@ export function consumeMerchantFulfillmentDirective(
     return { ...response, headers };
   }
   if (matches.length !== 1) {
+    // local-check: sdk_normalization — the runtime reads the directive header the function's response carries, and finds two
     throw new Run402PaymentFulfillmentError(
       "R402_PAYMENT_FULFILLMENT_DIRECTIVE_INVALID",
       "Function response contained duplicate merchant-fulfillment directives.",
@@ -147,6 +154,7 @@ export function consumeMerchantFulfillmentDirective(
   }
   const fulfillment = decodeMerchantFulfillmentDirective(matches[0]![1]);
   if (!fulfillment) {
+    // local-check: sdk_normalization — the runtime decodes the directive header the function's response carries, and it does not decode
     throw new Run402PaymentFulfillmentError(
       "R402_PAYMENT_FULFILLMENT_DIRECTIVE_INVALID",
       "Function response contained an invalid merchant-fulfillment directive.",

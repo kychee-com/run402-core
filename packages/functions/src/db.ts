@@ -71,6 +71,10 @@ export class R402DbError extends Error {
   attempts?: number;
   /** A SQL call only, when a retryable refusal outlasted the budget: milliseconds spent waiting (0 when there was no time to repeat it). */
   waited_ms?: number;
+  /** The envelope's `details` (on a validation refusal, `field` and its rule); `{}` when the body carried none. */
+  readonly details: Record<string, unknown>;
+  /** The envelope's `next_actions`; `[]` when the body carried none. */
+  readonly next_actions: unknown[];
   readonly docs = "https://run402.com/errors/#R402_DB_ERROR";
 
   constructor(
@@ -90,6 +94,15 @@ export class R402DbError extends Error {
     this.trace_id = fields.trace_id;
     this.remote_code = fields.remote_code;
     this.body = fields.body;
+    const record =
+      fields.body !== null && typeof fields.body === "object" && !Array.isArray(fields.body)
+        ? (fields.body as Record<string, unknown>)
+        : {};
+    this.details =
+      record.details !== null && typeof record.details === "object" && !Array.isArray(record.details)
+        ? (record.details as Record<string, unknown>)
+        : {};
+    this.next_actions = Array.isArray(record.next_actions) ? record.next_actions : [];
   }
 }
 
@@ -309,6 +322,7 @@ export class QueryBuilder {
     const rows = await this.#execute();
     if (this.#rowMode === "many") return rows;
     if (rows.length > 1) {
+      // local-check: sdk_normalization — single()/maybeSingle() is the helper's own reading of the rows it got back
       throw new R402DbError(
         "R402_DB_QUERY_ERROR",
         `PostgREST error (406): ${this.#rowMode}() got multiple rows`,
@@ -317,6 +331,7 @@ export class QueryBuilder {
     }
     if (rows.length === 0) {
       if (this.#rowMode === "maybeSingle") return null;
+      // local-check: sdk_normalization — single() is the helper's own reading of the rows it got back
       throw new R402DbError(
         "R402_DB_QUERY_ERROR",
         "PostgREST error (406): single() got 0 rows",
@@ -481,12 +496,10 @@ async function requestSql<T = AdminSqlResult>(
   return body as T;
 }
 
-/** The most statements one batch may carry (the gateway's limit). */
-const SQL_BATCH_MAX_STATEMENTS = 100;
-
 /**
- * The JSON body of a batch, checked before any request: 1 to 100 statements,
- * each `{ sql, params? }`, and `transaction` one of `"all"` | `"each"`.
+ * The JSON body of a batch. The statement count and `transaction` are the
+ * gateway's to judge (400 naming `statements` or `transaction`); the helper
+ * only needs an array to map.
  */
 function sqlBatchBody(
   caller: "db().sqlBatch()" | "adminDb().sqlBatch()",
@@ -494,13 +507,11 @@ function sqlBatchBody(
   opts: SqlBatchOptions | undefined,
   actor: Record<string, unknown>,
 ): string {
-  if (!Array.isArray(statements) || statements.length === 0 || statements.length > SQL_BATCH_MAX_STATEMENTS) {
-    throw new Error(`${caller} takes an array of 1 to ${SQL_BATCH_MAX_STATEMENTS} { sql, params? } statements.`);
+  if (!Array.isArray(statements)) {
+    // local-check: argument — the call must hand the helper an array of statements to map
+    throw new Error(`${caller} takes an array of { sql, params? } statements.`);
   }
   const transaction = opts?.transaction ?? "all";
-  if (transaction !== "all" && transaction !== "each") {
-    throw new Error(`${caller}: transaction must be "all" or "each".`);
-  }
   return JSON.stringify({
     statements: statements.map((st) => ({ sql: st.sql, ...(Array.isArray(st.params) ? { params: st.params } : {}) })),
     transaction,
@@ -623,6 +634,7 @@ function isRequest(value: Request | DbOptions): value is Request {
  */
 export function db(reqOrOpts?: Request | DbOptions): CallerDbClient {
   if (!config.ANON_KEY) {
+    // local-check: local_state — RUN402_ANON_KEY is the function's own environment
     throw new Error(
       "db() requires RUN402_ANON_KEY in the Lambda environment. " +
         "Redeploy this function via the gateway to pick up the new env var.",
@@ -630,6 +642,7 @@ export function db(reqOrOpts?: Request | DbOptions): CallerDbClient {
   }
   const opts: DbOptions = reqOrOpts === undefined ? {} : isRequest(reqOrOpts) ? { request: reqOrOpts } : reqOrOpts;
   if (opts.group !== undefined && (typeof opts.group !== "string" || opts.group.length === 0)) {
+    // local-check: argument — the group rides as a header, and an empty or non-string one would be dropped silently
     throw new Error("db({ group }) needs a non-empty string: the request's current group, sent as Run402-Group.");
   }
   const group = opts.group;
@@ -646,6 +659,7 @@ export function db(reqOrOpts?: Request | DbOptions): CallerDbClient {
     },
     sql(query: string, params?: unknown[]): Promise<AdminSqlResult> {
       if (!config.SERVICE_KEY) {
+        // local-check: local_state — RUN402_SERVICE_KEY is the function's own environment
         throw new Error(
           "db().sql() requires RUN402_SERVICE_KEY in the Lambda environment: " +
             "it posts the service key with as_actor: true so the statement runs as the request's user. " +
@@ -666,6 +680,7 @@ export function db(reqOrOpts?: Request | DbOptions): CallerDbClient {
     },
     sqlBatch(statements: SqlBatchStatement[], opts?: SqlBatchOptions): Promise<SqlBatchResult> {
       if (!config.SERVICE_KEY) {
+        // local-check: local_state — RUN402_SERVICE_KEY is the function's own environment
         throw new Error(
           "db().sqlBatch() requires RUN402_SERVICE_KEY in the Lambda environment: " +
             "it posts the service key with as_actor: true so every statement runs as the request's user. " +
@@ -832,7 +847,8 @@ interface AdminDbClient {
    * - `"each"` — every statement commits on its own. The call returns;
    *   `status` is `"partial"` when any entry is `status: "error"`.
    *
-   * Limits: 1 to 100 statements (checked before any request), each exactly
+   * Limits: 1 to 100 statements (the gateway refuses others, 400 naming
+   * `statements`, thrown as `R402DbError` with `details.field`), each exactly
    * one statement. A batch holds one of the project's few database
    * connections for as long as it runs, so the whole batch gets the time
    * ONE statement gets (300 s here, 15 s on `db().sqlBatch()`): past it,
@@ -933,6 +949,7 @@ async function sendWaitingOutRetryable(
  */
 export function adminDb(): AdminDbClient {
   if (!config.SERVICE_KEY) {
+    // local-check: local_state — RUN402_SERVICE_KEY is the function's own environment
     throw new Error("adminDb() requires RUN402_SERVICE_KEY in the Lambda environment.");
   }
   const serviceKey = config.SERVICE_KEY;

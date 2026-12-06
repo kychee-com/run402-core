@@ -135,6 +135,10 @@ export class Run402FunctionRunPlatformError extends Error {
   readonly code: string;
   readonly status: number;
   readonly body: unknown;
+  /** The envelope's `details` (on a validation refusal, `field` and its rule); `{}` when it carried none. */
+  readonly details: Record<string, unknown>;
+  /** The envelope's `next_actions`; `[]` when it carried none. */
+  readonly next_actions: unknown[];
 
   constructor(status: number, body: unknown, message: string) {
     super(message);
@@ -142,6 +146,12 @@ export class Run402FunctionRunPlatformError extends Error {
     this.status = status;
     this.body = body;
     this.code = platformCode(body);
+    const envelope = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    this.details =
+      envelope.details !== null && typeof envelope.details === "object" && !Array.isArray(envelope.details)
+        ? (envelope.details as Record<string, unknown>)
+        : {};
+    this.next_actions = Array.isArray(envelope.next_actions) ? envelope.next_actions : [];
   }
 }
 
@@ -207,6 +217,7 @@ export function isFunctionRun(input: unknown): input is FunctionRunEnvelope {
 export function parseFunctionRunEnvelope(input: unknown): FunctionRunEnvelope {
   const value = record(input, "function run envelope");
   if (value.trigger !== "function_run") {
+    // local-check: sdk_normalization — the helper reads the run envelope the function was handed
     throw new Run402FunctionRunInputError("function run envelope trigger must be \"function_run\".", "trigger");
   }
   const attempt = record(value.attempt, "attempt");
@@ -239,6 +250,7 @@ export async function parseFunctionRun(input: unknown): Promise<FunctionRunEnvel
     try {
       body = await input.json();
     } catch (err) {
+      // local-check: sdk_normalization — the helper reads the request body the function was handed
       throw new Run402FunctionRunInputError(
         `function run request body must be JSON: ${err instanceof Error ? err.message : String(err)}`,
         "body",
@@ -383,6 +395,7 @@ async function createFunctionRun<Payload extends Record<string, unknown> = Recor
   );
   if (!res.ok) {
     const errorBody = await readErrorBody(res);
+    // gateway-refusal — the gateway's answer to the run creation, its envelope carried on the error
     throw new Run402FunctionRunPlatformError(
       res.status,
       errorBody,
@@ -444,9 +457,11 @@ function parsePayload(
   if ("safeParse" in validator && typeof validator.safeParse === "function") {
     const result = validator.safeParse(payload);
     if (result.success) return record(result.data, "payload");
+    // local-check: protects_local — the function's own payload schema, which only it holds
     throw new Error(schemaErrorMessage(result.error));
   }
   if (!("parse" in validator) || typeof validator.parse !== "function") {
+    // local-check: argument — the handler definition's validator has no parse or safeParse to call
     throw new Error("payload validator must expose parse(value) or safeParse(value)");
   }
   return record(validator.parse(payload), "payload");
@@ -464,19 +479,19 @@ function normalizeCreateBody<Payload extends Record<string, unknown>>(
   options: FunctionRunCreateOptions<Payload>,
 ): GatewayCreateBody {
   if (!options || typeof options !== "object") {
+    // local-check: argument — the call's options are not an object
     throw new Run402FunctionRunInputError("function run options are required");
   }
   if (typeof options.eventType !== "string" || options.eventType.trim() === "") {
+    // local-check: argument — eventType is a required argument of the call
     throw new Run402FunctionRunInputError("eventType is required", "eventType");
   }
   if (typeof options.idempotencyKey !== "string" || options.idempotencyKey.trim() === "") {
+    // local-check: argument — idempotencyKey is a required argument of the call, sent as the Idempotency-Key header
     throw new Run402FunctionRunInputError("idempotencyKey is required", "idempotencyKey");
   }
-  const hasDelay = options.delay !== undefined || options.delaySeconds !== undefined;
-  if (hasDelay && options.runAt !== undefined) {
-    throw new Run402FunctionRunInputError("runAt and delay are mutually exclusive", "runAt");
-  }
   if (options.delay !== undefined && options.delaySeconds !== undefined) {
+    // local-check: argument — delay and delaySeconds both become delay_seconds, so only the call can see both were given
     throw new Run402FunctionRunInputError("delay and delaySeconds are mutually exclusive", "delay");
   }
 
@@ -492,12 +507,6 @@ function normalizeCreateBody<Payload extends Record<string, unknown>>(
   if (options.expiresAfter !== undefined) {
     const seconds = durationSeconds(options.expiresAfter, "expiresAfter");
     body.expires_at = new Date(Date.now() + seconds * 1000).toISOString();
-  }
-  if (body.expires_at !== undefined) {
-    const runAtMs = body.run_at ? Date.parse(body.run_at) : Date.now() + (body.delay_seconds ?? 0) * 1000;
-    if (Date.parse(body.expires_at) <= runAtMs) {
-      throw new Run402FunctionRunInputError("expiresAt/expiresAfter must be after the run time", "expiresAt");
-    }
   }
   if (options.retry !== undefined) body.retry = normalizeRetry(options.retry);
   return body;
@@ -520,14 +529,17 @@ function requireFunctionRunContext(): RunRequestContext {
     ctx = requireActiveContext("functions.runs.create");
   } catch (err) {
     if (err instanceof Run402OutsideRequestContextError) {
+      // local-check: local_state — no active Run402 request context to create the run from
       throw new Run402FunctionRunContextError();
     }
     throw err;
   }
   if (!ctx.projectId) {
+    // local-check: local_state — the active context carries no project id
     throw new Run402FunctionRunContextError("functions.runs.create requires a project id in the active Run402 context.");
   }
   if (!config.SERVICE_KEY) {
+    // local-check: local_state — RUN402_SERVICE_KEY is the function's own environment
     throw new Run402FunctionRunContextError("functions.runs.create requires the Run402 runtime service capability.");
   }
   return ctx;
@@ -538,6 +550,7 @@ function fromParts(...parts: Array<string | number | boolean | null | undefined>
     .filter((part) => part !== undefined && part !== null && String(part).trim() !== "")
     .map((part) => encodeURIComponent(String(part)));
   if (cleaned.length === 0) {
+    // local-check: argument — fromParts needs at least one part to build a key from
     throw new Run402FunctionRunInputError("at least one idempotency part is required", "idempotency");
   }
   return cleaned.join(":");
@@ -545,6 +558,7 @@ function fromParts(...parts: Array<string | number | boolean | null | undefined>
 
 function record(value: unknown, field: string): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    // local-check: sdk_normalization — the helper reads an object from what it was handed (envelope, validator result, payload)
     throw new Run402FunctionRunInputError(`${field} must be a JSON object`, field);
   }
   return value as Record<string, unknown>;
@@ -552,6 +566,7 @@ function record(value: unknown, field: string): Record<string, unknown> {
 
 function stringField(value: unknown, field: string): string {
   if (typeof value !== "string" || value.trim() === "") {
+    // local-check: sdk_normalization — the helper reads the run envelope the function was handed
     throw new Run402FunctionRunInputError(`${field} must be a non-empty string`, field);
   }
   return value;
@@ -560,6 +575,7 @@ function stringField(value: unknown, field: string): string {
 function isoStringField(value: unknown, field: string): string {
   const raw = stringField(value, field);
   if (!Number.isFinite(Date.parse(raw))) {
+    // local-check: sdk_normalization — the helper reads the run envelope the function was handed
     throw new Run402FunctionRunInputError(`${field} must be an ISO-8601 timestamp`, field);
   }
   return new Date(raw).toISOString();
@@ -567,6 +583,7 @@ function isoStringField(value: unknown, field: string): string {
 
 function positiveInteger(value: unknown, field: string): number {
   if (!Number.isInteger(value) || Number(value) <= 0) {
+    // local-check: sdk_normalization — the helper reads the run envelope the function was handed
     throw new Run402FunctionRunInputError(`${field} must be a positive integer`, field);
   }
   return Number(value);
@@ -575,6 +592,7 @@ function positiveInteger(value: unknown, field: string): number {
 function isoFromDateInput(value: string | Date, field: string): string {
   const date = value instanceof Date ? value : new Date(value);
   if (!Number.isFinite(date.getTime())) {
+    // local-check: sdk_normalization — the helper converts the call's date to the ISO string it sends, and this one does not convert
     throw new Run402FunctionRunInputError(`${field} must be an ISO-8601 timestamp`, field);
   }
   return date.toISOString();
@@ -582,13 +600,15 @@ function isoFromDateInput(value: string | Date, field: string): string {
 
 function durationSeconds(value: string | number, field: string): number {
   if (typeof value === "number") {
-    if (!Number.isFinite(value) || value < 0) {
-      throw new Run402FunctionRunInputError(`${field} must be a non-negative duration`, field);
+    if (!Number.isFinite(value)) {
+      // local-check: sdk_normalization — a non-finite number would reach the wire as null and be dropped silently
+      throw new Run402FunctionRunInputError(`${field} must be a finite duration`, field);
     }
     return Math.ceil(value);
   }
   const match = value.trim().match(/^(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?|d|days?)$/i);
   if (!match) {
+    // local-check: sdk_normalization — the duration syntax ("10m") is the helper's own, converted to seconds before sending
     throw new Run402FunctionRunInputError(`${field} must be a duration such as "10m", "1h", or "3d"`, field);
   }
   const amount = Number(match[1]);

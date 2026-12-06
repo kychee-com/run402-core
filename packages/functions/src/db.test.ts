@@ -1323,15 +1323,39 @@ describe("sqlBatch() — several statements in one request", () => {
     assert.equal(headers()["x-run402-actor-token"], "tok_actor");
   });
 
-  it("refuses a batch that is not 1 to 100 statements, or an unknown transaction, before any request", async () => {
-    const many = Array.from({ length: 101 }, () => ({ sql: "SELECT 1" }));
-    for (const bad of [[], many, "SELECT 1" as never]) {
-      const err = (await catchThrown(async () => adminDb().sqlBatch(bad))) as Error;
-      assert.match(err.message, /1 to 100/);
-    }
-    const err = (await catchThrown(async () => db().sqlBatch(two, { transaction: "some" as never }))) as Error;
-    assert.match(err.message, /"all" or "each"/);
+  it("refuses statements that are not an array before any request", async () => {
+    const err = (await catchThrown(async () => adminDb().sqlBatch("SELECT 1" as never))) as Error;
+    assert.match(err.message, /array of \{ sql, params\? \} statements/);
     assert.equal(fetchCalls.length, 0);
+  });
+
+  it("sends a batch of 101 statements on, and throws the gateway's refusal naming statements", async () => {
+    answer = () => new Response(
+      JSON.stringify({ code: "VALIDATION_FAILED", message: "statements must be an array of 1 to 100 { sql, params? } objects.", details: { field: "statements", min: 1, max: 100 }, next_actions: [{ action: "split_batch" }] }),
+      { status: 400, headers: { "Content-Type": "application/json" } },
+    );
+    const many = Array.from({ length: 101 }, () => ({ sql: "SELECT 1" }));
+    const err = (await catchThrown(() => adminDb().sqlBatch(many))) as InstanceType<typeof R402DbError>;
+    assert.ok(err instanceof R402DbError);
+    assert.equal(err.status, 400);
+    assert.equal(err.remote_code, "VALIDATION_FAILED");
+    assert.equal(err.details.field, "statements");
+    assert.equal(err.details.max, 100);
+    assert.deepEqual(err.next_actions, [{ action: "split_batch" }]);
+    assert.equal(fetchCalls.length, 1);
+    assert.equal((body().statements as unknown[]).length, 101);
+  });
+
+  it("sends an unknown transaction on, and throws the gateway's refusal naming transaction", async () => {
+    answer = () => new Response(
+      JSON.stringify({ code: "VALIDATION_FAILED", message: "transaction must be \"all\" or \"each\".", details: { field: "transaction", allowed: ["all", "each"] } }),
+      { status: 400, headers: { "Content-Type": "application/json" } },
+    );
+    const err = (await catchThrown(() => db().sqlBatch(two, { transaction: "some" as never }))) as InstanceType<typeof R402DbError>;
+    assert.equal(body().transaction, "some");
+    assert.equal(err.status, 400);
+    assert.equal(err.details.field, "transaction");
+    assert.deepEqual(err.next_actions, []);
   });
 
   it("all: a failing statement throws the gateway's code and its index", async () => {
