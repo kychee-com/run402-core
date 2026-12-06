@@ -1,7 +1,7 @@
 /**
  * Every throw in @run402/functions states whose rule it is
  * (functions-helper-errors, "The helper refuses locally only what it alone
- * knows"). A `throw new …` / `throw await …` in a non-test source carries, on
+ * knows"). A `throw new …`, `throw await …` or `throw factory(…)` in a non-test source carries, on
  * the line above its statement, either
  *
  *   // local-check: <argument | local_state | protects_local | sdk_normalization> — <why>
@@ -37,7 +37,8 @@ export function unmarkedThrows(src: string, file: string): string[] {
   const lines = src.split("\n");
   const out: string[] = [];
   lines.forEach((line, index) => {
-    if (!/\bthrow\s+(new\b|await\b)/.test(line)) return;
+    const code = line.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""');
+    if (!/\bthrow\s+(new\b|await\b|[A-Za-z_$][\w$.]*\s*\()/.test(code)) return;
     if (/^\s*(\/\/|\*)/.test(line)) return;
     for (let at = index - 1; at >= 0; at--) {
       const trim = lines[at]!.trim();
@@ -67,6 +68,8 @@ describe("every throw in @run402/functions states whose rule it is", () => {
     assert.deepEqual(unmarkedThrows('// gateway-refusal — the answer\nthrow await apiErrorFromResponse(res, "x");', "a.ts"), []);
     assert.equal(unmarkedThrows('const a = 1;\nthrow new Error("x");', "a.ts").length, 1);
     assert.deepEqual(unmarkedThrows("throw err;", "a.ts"), []);
+    assert.equal(unmarkedThrows('if (!x) throw invalid("field", "bad");', "a.ts").length, 1);
+    assert.deepEqual(unmarkedThrows("const hint = 'use: throw auth.invalidCredentials()';", "a.ts"), []);
     assert.deepEqual(unmarkedThrows('// local-check: local_state — no host\nif (!host) throw new Error("x");', "a.ts"), []);
   });
 });
