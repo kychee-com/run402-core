@@ -401,6 +401,7 @@ async function requestJson<T>(
 ): Promise<T> {
   const res = await send(method, path, opts);
   const body = await readBody(res);
+  // gateway-refusal — the gateway's non-OK answer, relayed with its code, details and next_actions
   if (!res.ok) throw errorFrom(res.status, body);
   return body as T;
 }
@@ -504,6 +505,7 @@ async function pinnedWrite(name: string, write: () => Promise<AppRepoCommitResul
 // ---------------------------------------------------------------------------
 
 function requirePath(path: unknown, field: string): string {
+  // local-check: argument — the helper builds the file URL from this path; an empty one names no file route
   if (typeof path !== "string" || path.replace(/^\/+/, "") === "") throw invalid(field, "must be a non-empty path");
   return path;
 }
@@ -521,6 +523,7 @@ function readFile(name: string, path: string): Read<Uint8Array | null> {
       // The header names the commit the read resolved; absent, the repo is empty.
       return { value: null, commit: commitHeader || null };
     }
+    // gateway-refusal — the gateway's non-OK answer to a file read, relayed with its code, details and next_actions
     throw errorFrom(res.status, body);
   };
 }
@@ -576,6 +579,7 @@ function history(name: string): Pick<AppRepoReader, "log" | "diff"> {
 // ---------------------------------------------------------------------------
 
 function encodeFiles(files: Record<string, AppRepoFileValue>): Record<string, unknown> {
+  // local-check: argument — the helper walks this map to encode each value, so it must be a plain object
   if (!files || typeof files !== "object" || Array.isArray(files)) throw invalid("files", "must be an object mapping paths to contents");
   const out: Record<string, unknown> = {};
   for (const [path, value] of Object.entries(files)) {
@@ -583,25 +587,24 @@ function encodeFiles(files: Record<string, AppRepoFileValue>): Record<string, un
     else if (typeof value === "string") out[path] = { text: value };
     else if (value instanceof Uint8Array) {
       out[path] = { base64: Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString("base64") };
-    } else if (value === undefined) throw invalid(`files.${path}`, "is undefined; pass null to delete the file");
+    }
+    // local-check: argument — JSON drops an undefined value, so the gateway would never see this path
+    else if (value === undefined) throw invalid(`files.${path}`, "is undefined; pass null to delete the file");
     else out[path] = { json: value };
   }
   return out;
 }
 
 function requireId(value: unknown, field: string): string {
+  // local-check: argument — the helper puts this id in the URL or body it builds; a missing one changes the route
   if (typeof value !== "string" || value.length === 0) throw invalid(field, "must be a non-empty string");
   return value;
 }
 
 function tokenBody(opts: AppRepoTokenOptions): { access: AppRepoTokenAccess; ttl_seconds?: number } {
+  // The gateway judges `access` and `ttl_seconds` (400 VALIDATION_FAILED naming details.field).
   const { access, ttlSeconds } = opts ?? ({} as AppRepoTokenOptions);
-  if (access !== "read" && access !== "write") throw invalid("access", 'must be "read" or "write"');
-  if (ttlSeconds === undefined) return { access };
-  if (!Number.isInteger(ttlSeconds) || ttlSeconds < 60 || ttlSeconds > 86400) {
-    throw invalid("ttlSeconds", "must be an integer from 60 to 86400");
-  }
-  return { access, ttl_seconds: ttlSeconds };
+  return ttlSeconds === undefined ? { access } : { access, ttl_seconds: ttlSeconds };
 }
 
 // ---------------------------------------------------------------------------
@@ -728,6 +731,7 @@ export const repos = {
   /** Delete a repo. `confirm` must equal its name; `default` cannot be deleted. */
   async delete(name: string, opts: AppReposDeleteOptions): Promise<{ deleted: true; repo_name: string }> {
     const repoName = requireId(name, "name");
+    // local-check: protects_local — guards the irreversible delete the caller asked for; the helper sends the confirm itself
     if (opts?.confirm !== repoName) throw invalid("confirm", `must equal the repo name ${JSON.stringify(repoName)}`);
     return requestJson<{ deleted: true; repo_name: string }>("DELETE", withQuery(repoPath(repoName), { confirm: repoName }));
   },

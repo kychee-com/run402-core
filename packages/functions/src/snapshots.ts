@@ -188,65 +188,28 @@ export class R402SnapshotsError extends Error {
   }
 }
 
-const LABEL_MAX_CHARS = 120;
-const METADATA_MAX_BYTES = 4096;
-// C0 + DEL + C1 control characters.
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
-
 function invalid(field: string, message: string): R402SnapshotsError {
   return new R402SnapshotsError("VALIDATION_FAILED", `${field}: ${message}`, { field });
 }
 
-function validateLabel(input: unknown): string | undefined {
-  if (input === undefined) return undefined;
-  if (typeof input !== "string") throw invalid("label", "must be a string");
-  const label = input.trim();
-  if (label.length === 0) throw invalid("label", "must not be empty");
-  if ([...label].length > LABEL_MAX_CHARS) throw invalid("label", `must be at most ${LABEL_MAX_CHARS} characters`);
-  if (CONTROL_CHARS.test(label)) throw invalid("label", "must not contain control characters");
-  return label;
-}
-
-/** The asset-metadata rules: flat, string | number | boolean | string[] values, ≤ 4 KB. */
-function validateMetadata(input: unknown): SnapshotMetadata | undefined {
-  if (input === undefined) return undefined;
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw invalid("metadata", "must be a flat JSON object");
-  }
-  const out: SnapshotMetadata = {};
+/**
+ * The gateway judges label and metadata (400 VALIDATION_FAILED naming
+ * details.field). The helper refuses only a metadata value JSON cannot carry:
+ * a non-finite number would arrive as null and a function, symbol or bigint
+ * would be dropped or break the encoding, so the gateway would never see it.
+ */
+function checkMetadataCarries(input: unknown): void {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return;
   for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
-    if (key.length === 0) throw invalid("metadata", "keys must be non-empty strings");
-    if (value === null || value === undefined) continue;
-    if (Array.isArray(value)) {
-      value.forEach((item, i) => {
-        if (typeof item !== "string") throw invalid(`metadata.${key}`, `[${i}] must be a string`);
-      });
-      out[key] = value as string[];
-    } else if (typeof value === "object") {
-      throw invalid(`metadata.${key}`, "must not be a nested object (flat shape only)");
-    } else if (typeof value === "number") {
-      if (!Number.isFinite(value)) throw invalid(`metadata.${key}`, "number value must be finite");
-      out[key] = value;
-    } else if (typeof value === "string" || typeof value === "boolean") {
-      out[key] = value;
-    } else {
-      throw invalid(`metadata.${key}`, `has unsupported value type ${typeof value}`);
-    }
+    const kind = typeof value;
+    const carries = kind === "number" ? Number.isFinite(value) : kind !== "function" && kind !== "symbol" && kind !== "bigint";
+    // local-check: argument — JSON cannot carry this value, so the gateway would never see it
+    if (!carries) throw invalid(`metadata.${key}`, `${kind === "number" ? String(value) : kind} cannot be sent as JSON`);
   }
-  const bytes = new TextEncoder().encode(JSON.stringify(out)).byteLength;
-  if (bytes > METADATA_MAX_BYTES) {
-    throw invalid("metadata", `serialized size ${bytes} bytes exceeds the ${METADATA_MAX_BYTES}-byte cap`);
-  }
-  return out;
-}
-
-function validateRelease(input: unknown): SnapshotReleaseMode | undefined {
-  if (input === undefined) return undefined;
-  if (input === "keep" || input === "snapshot") return input;
-  throw invalid("release", `must be "keep" or "snapshot"; got ${JSON.stringify(input)}`);
 }
 
 function requireId(value: unknown, field: string): string {
+  // local-check: argument — the helper puts this id in the URL or body it builds; an empty confirm would plan instead of restore
   if (typeof value !== "string" || value.length === 0) throw invalid(field, "must be a non-empty string");
   return value;
 }
@@ -320,11 +283,11 @@ async function request<T>(method: "GET" | "POST" | "DELETE", path: string, body?
 export const snapshots = {
   /** Create a manual snapshot (counts toward the project's manual-snapshot cap of 20). */
   async create(opts: SnapshotCreateOptions = {}): Promise<Snapshot> {
-    const label = validateLabel(opts.label);
-    const metadata = validateMetadata(opts.metadata);
+    const { label, metadata } = opts;
+    checkMetadataCarries(metadata);
     return request<Snapshot>("POST", collectionPath(), {
       ...(label !== undefined ? { label } : {}),
-      ...(metadata !== undefined && Object.keys(metadata).length > 0 ? { metadata } : {}),
+      ...(metadata !== undefined ? { metadata } : {}),
     });
   },
 
@@ -348,7 +311,7 @@ export const snapshots = {
 
   /** Plan a restore without mutating anything; show `data_loss_statement` before confirming. */
   async restorePlan(snapshotId: string, opts: SnapshotRestoreOptions = {}): Promise<SnapshotRestorePlan> {
-    const release = validateRelease(opts.release);
+    const { release } = opts;
     const envelope = await request<{ restore_plan: SnapshotRestorePlan }>(
       "POST",
       `${collectionPath()}/${encodeURIComponent(requireId(snapshotId, "snapshotId"))}/restore`,
@@ -363,7 +326,7 @@ export const snapshots = {
    * same `release` the plan used.
    */
   async restore(snapshotId: string, confirm: string, opts: SnapshotRestoreOptions = {}): Promise<SnapshotRestoreHandle> {
-    const release = validateRelease(opts.release);
+    const { release } = opts;
     return request<SnapshotRestoreHandle>(
       "POST",
       `${collectionPath()}/${encodeURIComponent(requireId(snapshotId, "snapshotId"))}/restore`,

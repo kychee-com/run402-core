@@ -382,6 +382,7 @@ export class QueryBuilder {
         res.status === 503 ||
         (res.status === 400 && (errBody.includes("PGRST204") || errBody.includes("PGRST205")));
       if (!schemaCacheTransient || Date.now() >= deadline) {
+        // gateway-refusal — PostgREST's non-OK answer, relayed once the schema-reload window is ruled out
         throw buildDbError("R402_DB_QUERY_ERROR", "PostgREST error", res.status, errBody);
       }
       await new Promise((r) => setTimeout(r, Math.min(500, 100 * (attempt + 1))));
@@ -491,6 +492,7 @@ async function requestSql<T = AdminSqlResult>(
     Array.isArray(body) ||
     !Array.isArray((body as Record<string, unknown>)[listKey])
   ) {
+    // local-check: sdk_normalization — the gateway answered OK but the body lacks the list the helper reads
     throw buildSqlResultShapeError(res.status, body, listKey);
   }
   return body as T;

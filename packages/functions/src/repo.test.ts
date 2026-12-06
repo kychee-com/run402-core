@@ -530,21 +530,26 @@ describe("repo tokens", () => {
     assert.deepEqual(calls[0].body, { access: "write" });
   });
 
-  it("refuses bad options before any request", async () => {
-    const bad: Array<[unknown, string]> = [
-      [{ access: "admin" }, "access"],
-      [{}, "access"],
-      [undefined, "access"],
-      [{ access: "read", ttlSeconds: 59 }, "ttlSeconds"],
-      [{ access: "read", ttlSeconds: 86401 }, "ttlSeconds"],
-      [{ access: "read", ttlSeconds: 1.5 }, "ttlSeconds"],
+  it("leaves access and ttl_seconds to the gateway, and carries its 400 with details.field", async () => {
+    const bad: Array<[unknown, unknown, string]> = [
+      [{ access: "admin" }, { access: "admin" }, "access"],
+      [undefined, {}, "access"],
+      [{ access: "read", ttlSeconds: 59 }, { access: "read", ttl_seconds: 59 }, "ttl_seconds"],
     ];
-    for (const [opts, field] of bad) {
+    for (const [opts, sent, field] of bad) {
+      calls.length = 0;
+      respond = () => json({ code: "VALIDATION_FAILED", message: `${field} is invalid`, details: { field }, next_actions: [] }, 400);
       await assert.rejects(
         repo.createToken(opts as never),
-        (err: InstanceType<typeof R402AppRepoError>) => err.code === "VALIDATION_FAILED" && err.field === field,
+        (err: InstanceType<typeof R402AppRepoError>) =>
+          err instanceof R402AppRepoError && err.code === "VALIDATION_FAILED" && err.status === 400 && err.details?.field === field,
       );
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0].body, sent);
     }
+  });
+
+  it("refuses an empty token id before any request", async () => {
     await assert.rejects(repo.revokeToken(""), (err: InstanceType<typeof R402AppRepoError>) => err.field === "tokenId");
     assert.equal(calls.length, 0);
   });

@@ -65,24 +65,31 @@ describe("snapshots.create", () => {
     assert.equal(calls[0].url, BASE);
     assert.equal(calls[0].method, "POST");
     assert.equal(calls[0].headers.Authorization, "Bearer sk_test");
-    assert.deepEqual(calls[0].body, { label: "before re-import", metadata: { source: "csv" } });
+    assert.deepEqual(calls[0].body, { label: "  before re-import ", metadata: { source: "csv" } });
   });
 
-  it("rejects nested metadata before any request", async () => {
-    await assert.rejects(
-      () => snapshots.create({ metadata: { nested: { a: 1 } } as never }),
-      (err: unknown) => err instanceof R402SnapshotsError && err.code === "VALIDATION_FAILED" && err.field === "metadata.nested",
-    );
-    assert.equal(calls.length, 0);
+  it("leaves label and metadata rules to the gateway and carries its 400 with details.field", async () => {
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ metadata: { nested: { a: 1 } } }, "metadata.nested"],
+      [{ metadata: { big: "x".repeat(5000) } }, "metadata"],
+      [{ label: "a".repeat(121) }, "label"],
+      [{ label: "two\nlines" }, "label"],
+    ];
+    for (const [opts, field] of cases) {
+      calls = [];
+      respond = () => json({ code: "VALIDATION_FAILED", message: `${field} is invalid`, details: { field }, next_actions: [{ type: "edit_request" }] }, 400);
+      await assert.rejects(() => snapshots.create(opts as never), (err: unknown) =>
+        err instanceof R402SnapshotsError && err.code === "VALIDATION_FAILED" && err.status === 400 && err.details?.field === field);
+      assert.equal(calls.length, 1);
+      assert.deepEqual(calls[0].body, opts);
+    }
   });
 
-  it("rejects oversized metadata and bad labels before any request", async () => {
-    await assert.rejects(() => snapshots.create({ metadata: { big: "x".repeat(5000) } }), (err: unknown) =>
-      err instanceof R402SnapshotsError && err.field === "metadata");
-    await assert.rejects(() => snapshots.create({ label: "a".repeat(121) }), (err: unknown) =>
-      err instanceof R402SnapshotsError && err.field === "label");
-    await assert.rejects(() => snapshots.create({ label: "two\nlines" }), (err: unknown) =>
-      err instanceof R402SnapshotsError && err.field === "label");
+  it("refuses a metadata value JSON cannot carry before any request", async () => {
+    await assert.rejects(() => snapshots.create({ metadata: { n: Infinity } }), (err: unknown) =>
+      err instanceof R402SnapshotsError && err.code === "VALIDATION_FAILED" && err.field === "metadata.n");
+    await assert.rejects(() => snapshots.create({ metadata: { f: (() => 1) as never } }), (err: unknown) =>
+      err instanceof R402SnapshotsError && err.field === "metadata.f");
     assert.equal(calls.length, 0);
   });
 
@@ -150,9 +157,16 @@ describe("snapshots.restorePlan / restore / getRestore", () => {
     assert.equal((calls[0].body as Record<string, unknown>).include, undefined);
   });
 
-  it("rejects an unknown release mode locally", async () => {
+  it("leaves the release mode to the gateway and carries its 400 with details.field", async () => {
+    respond = () => json({ code: "VALIDATION_FAILED", message: "release must be one of: keep, snapshot", details: { field: "release", allowed: ["keep", "snapshot"] }, next_actions: [] }, 400);
     await assert.rejects(() => snapshots.restore("snap_1", "tok", { release: "latest" as never }), (err: unknown) =>
-      err instanceof R402SnapshotsError && err.field === "release");
+      err instanceof R402SnapshotsError && err.code === "VALIDATION_FAILED" && err.status === 400 && err.details?.field === "release");
+    assert.deepEqual(calls[0].body, { confirm: "tok", wait: false, release: "latest" });
+  });
+
+  it("refuses an empty confirm before any request, so a restore never becomes a plan", async () => {
+    await assert.rejects(() => snapshots.restore("snap_1", ""), (err: unknown) =>
+      err instanceof R402SnapshotsError && err.field === "confirm");
     assert.equal(calls.length, 0);
   });
 
