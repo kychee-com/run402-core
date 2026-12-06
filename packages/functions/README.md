@@ -915,11 +915,11 @@ The bundled version lands in the deploy response's `runtime_version` field; reso
 
 ## Errors
 
-All helpers throw on non-2xx responses. The helper sends what it is given and hands function code the gateway's own refusal: every rule about what the API accepts (TTL ranges, variant and aspect enums, metadata rules, item counts, a prefix's leading `/`) is the gateway's, on Run402 Cloud and Run402 Core alike. What the helper refuses before a request is only what it alone knows: a missing or wrongly typed argument, its own runtime state (`RUN402_SERVICE_KEY`, `RUN402_PROJECT_ID`, the request it serves), and a value JSON cannot carry.
+All helpers throw on non-2xx responses. The helper sends what it is given and hands function code the gateway's own refusal: every rule about what the API accepts (TTL ranges, variant and aspect enums, metadata rules, item counts, a prefix's leading `/`) is the gateway's, on Run402 Cloud, and on Run402 Core for the routes it serves. What the helper refuses before a request is only what it alone knows: a missing or wrongly typed argument, its own runtime state (`RUN402_SERVICE_KEY`, `RUN402_PROJECT_ID`, the request it serves), a value JSON cannot carry, and a bare email as a tenant assertion's `user.id`, which the gateway judges only after the function returns.
 
 ### `Run402ApiError` — the gateway's refusal
 
-A refused call with no namespace class of its own (`assets.*`, `ai.*`, `cache.invalidate*`, the `auth` account calls, mailbox discovery in `email`) throws `Run402ApiError` (exported) with `status`, `code` (the envelope's, or `null` when the body was not JSON), `details` (on a validation refusal, `field` and its rule; always an object), `next_actions`, and `body`. `message` keeps the call's name and the status (`Asset put failed (400): …`), so a match on the old text still matches. Branch on `code` and `details.field`:
+A refused call with no namespace class of its own (`assets.*`, `ai.*`, `cache.invalidate*`, the `auth` account calls, mailbox discovery in `email`) throws `Run402ApiError` (exported) with `status`, `code` (the envelope's, or `null` when the body carries none: not JSON, or a Run402 Core storage refusal, which names its reason in `error`), `details` (on a validation refusal, `field` and its rule; always an object), `next_actions`, and `body`. `message` keeps the call's name and the status (`Asset put failed (400): …`), so a match on the label and status still matches; what follows the status is the envelope's `code` and `message`. Branch on `code` and `details.field`:
 
 ```ts
 import { assets, Run402ApiError } from "@run402/functions";

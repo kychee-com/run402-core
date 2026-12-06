@@ -768,21 +768,25 @@ describe("auth.sessions.createResponseFromTenantAssertion (Section 5, D6)", () =
     assert.deepEqual(directive.advanced.amr, ["tenant_sso", "mfa"]);
   });
 
-  it("leaves a bare-email subject (email used as id) to the gateway, which refuses it", async () => {
-    // The gateway judges the subject when it materializes the directive
-    // (400 R402_AUTH_TENANT_SUBJECT_INVALID); the helper carries it as given.
-    const res = await inContext({}, () =>
-      auth.sessions.createResponseFromTenantAssertion({
-        tenant: "kychon",
-        user: { id: "u42@example.com", email: "u42@example.com", emailVerified: true },
-        method: "password",
-      }),
+  it("rejects a bare-email subject (email used as id) with TenantSubjectInvalidError", async () => {
+    await assert.rejects(
+      () =>
+        inContext({}, () =>
+          auth.sessions.createResponseFromTenantAssertion({
+            tenant: "kychon",
+            user: { id: "u42@example.com", email: "u42@example.com", emailVerified: true },
+            method: "password",
+          }),
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof TenantSubjectInvalidError);
+        assert.equal(
+          (err as TenantSubjectInvalidError).code,
+          "R402_AUTH_TENANT_SUBJECT_INVALID",
+        );
+        return true;
+      },
     );
-    const directive = JSON.parse(
-      Buffer.from(res.headers.get(MINT_DIRECTIVE_HEADER)!, "base64url").toString("utf8"),
-    ) as { user: { id: string; email: string } };
-    assert.equal(directive.user.id, "u42@example.com");
-    assert.equal(directive.user.email, "u42@example.com");
   });
 
   it("rejects a missing user.id", async () => {

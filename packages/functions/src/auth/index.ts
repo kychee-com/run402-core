@@ -608,8 +608,8 @@ async function createResponseFromTenantAssertion(
   // Must run inside a real routed invocation (not module scope / prerender).
   requireActiveContext("auth.sessions.createResponseFromTenantAssertion");
 
-  // The call's own required arguments. The gateway judges the subject (a
-  // bare email as the id) and enforces `(project_id, issuer, user.id)` uniqueness.
+  // The call's own required arguments. The gateway re-validates the subject
+  // and enforces `(project_id, issuer, user.id)` uniqueness.
   const tenant = typeof opts?.tenant === "string" ? opts.tenant.trim() : "";
   if (!tenant) {
     // local-check: argument — tenant is the call's own required argument
@@ -628,8 +628,15 @@ async function createResponseFromTenantAssertion(
     });
   }
   const email = typeof user.email === "string" ? user.email.trim() : "";
-  // A bare email used as the id is the gateway's rule: it answers 400
-  // R402_AUTH_TENANT_SUBJECT_INVALID when it materializes the directive.
+  // The classic mistake: the email passed AS the id. The gateway judges the
+  // subject only after the function has returned (it answers the end user's
+  // browser, never this code), and Core reads no mint directive at all.
+  if (id.includes("@") && id === email) {
+    // local-check: argument — the gateway judges this only after the function returns, so function code would never see it
+    throw new TenantSubjectInvalidError({
+      reason: "`user.id` must be a stable primary key, not the email",
+    });
+  }
   if (opts.method !== "password" && opts.method !== "sso") {
     // local-check: argument — gateway does not refuse this yet
     throw new TenantSubjectInvalidError({
