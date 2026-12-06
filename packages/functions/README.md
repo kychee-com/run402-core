@@ -144,7 +144,7 @@ Returns `SqlBatchResult` (exported type): `{ status: "ok" | "partial", schema, t
 
 A batch holds one of the project's few database connections for as long as it runs, so on Run402 Cloud **the whole batch gets the time one statement gets** (300 s on `adminDb()`, 15 s on `db()`), counted from its first statement. Past it, `"all"` throws `remote_code: "SQL_BATCH_TIME_LIMIT"` with nothing committed, and `"each"` keeps what committed and marks the statement that met the limit and every later one `code: "SQL_BATCH_TIME_LIMIT"`. Keep a slow statement out of a batch of quick ones. A batch whose function has gone (it hit its own timeout) starts no further statement.
 
-A batch that is not 1 to 100 statements throws before any request. A retryable refusal (`PROJECT_DATABASE_BUSY`, `PROJECT_WRITES_PAUSED`) is waited out inside the same 8-second budget as `sql()`.
+The statement count and `transaction` are the gateway's to judge: a batch that is not 1 to 100 statements, or a `transaction` other than `"all"` / `"each"`, throws `R402DbError` with `status: 400` and `details.field` (`statements` or `transaction`). A retryable refusal (`PROJECT_DATABASE_BUSY`, `PROJECT_WRITES_PAUSED`) is waited out inside the same 8-second budget as `sql()`.
 
 ### `adminDb().sql(query, params?)` — raw SQL, always BYPASSRLS
 
@@ -351,7 +351,7 @@ const image = await ai.generateImage({
 // { image: "<base64 PNG>", content_type: "image/png", aspect: "landscape" }
 ```
 
-`ai.generateImage` supports `aspect: "square" | "landscape" | "portrait"` and returns base64 image bytes plus `content_type` and `aspect`. It uses the function's `RUN402_SERVICE_KEY` against the project runtime image endpoint; it does **not** need allowance wallets, x402 wrapping, or local signing inside the function. Runtime image generation is billed and rate-limited against the project's organization. Quota, rate-limit, and spend-cap failures are ordinary thrown errors such as `Image generation failed (403): QUOTA_EXCEEDED: ...`; handle them in your app response instead of forwarding raw details to the browser.
+`ai.generateImage` supports `aspect: "square" | "landscape" | "portrait"` and returns base64 image bytes plus `content_type` and `aspect`. It uses the function's `RUN402_SERVICE_KEY` against the project runtime image endpoint; it does **not** need allowance wallets, x402 wrapping, or local signing inside the function. Runtime image generation is billed and rate-limited against the project's organization. The gateway judges `aspect` and the prompt (a blank one included) before it charges; a bad one throws `Run402ApiError` with `status: 400` and `details.field`. Quota, rate-limit, and spend-cap failures throw `Run402ApiError` too, such as `Image generation failed (403): QUOTA_EXCEEDED: ...`; handle them in your app response instead of forwarding raw details to the browser.
 
 Translation requires the AI Translation add-on on the project; moderation is free for all projects.
 
@@ -375,7 +375,7 @@ return Response.json({ url: asset.immutableUrl ?? asset.url });
 
 ### `assets.list(...)` and `assets.delete(key)` — a media library
 
-`assets.list` pages through the project's blobs (`prefix`, `limit`, `cursor`, `sort`, `filter`). Each row carries the same URL fields as the `AssetRef` `put` returned (`url`, `cdn_url`, `immutable_url`, `cdn_immutable_url`, and for encoded images `display_url` and `variants`), so a function can render a thumbnail grid without rebuilding URLs. Public URL fields are `null` for private keys. `assets.delete(key)` removes a key, revokes its immutable URLs (including every image variant's), and queues a CDN invalidation for a public key; a missing key throws.
+`assets.list` pages through the project's blobs (`prefix`, `limit`, `cursor`, `sort`, `filter`). Each row carries the same URL fields as the `AssetRef` `put` returned (`url`, `cdn_url`, `immutable_url`, `cdn_immutable_url`, and for encoded images `display_url` and `variants`), so a function can render a thumbnail grid without rebuilding URLs. Public URL fields are `null` for private keys. `assets.delete(key)` removes a key, revokes its immutable URLs (including every image variant's), and queues a CDN invalidation for a public key; a missing key throws `Run402ApiError` (`status: 404`). The gateway judges `sort` and `filter` values: a bad one throws `Run402ApiError` (`INVALID_SORT`, `INVALID_FILTER_KEY`, `INVALID_FILTER_VALUE`). `assets.put`'s `metadata` and `exifPolicy` are the gateway's rules too (`INVALID_ASSET_METADATA`, `INVALID_EXIF_POLICY`); the helper refuses only a metadata value JSON cannot carry, such as a non-finite number.
 
 ```ts
 import { assets } from "@run402/functions";
@@ -397,11 +397,11 @@ const { revoked_immutable_refs } = await assets.delete("media/old-banner.jpg");
 
 ### `assets.sign(key, { variant?, ttl_seconds? })` — deliver a private image
 
-A private key's `AssetRef` carries its whole variant set, but every URL field is `null`. `assets.sign` mints a time-boxed signed GET URL (default 1 hour, 60 to 604800 seconds) for the original or, with `variant`, for one encoded variant (`thumb` / `medium` / `large` WebP, or a HEIC source's `display_jpeg`); a variant URL answers with the variant's own content type. A key without that variant throws `Asset sign failed (404): RESOURCE_NOT_FOUND: …`.
+A private key's `AssetRef` carries its whole variant set, but every URL field is `null`. `assets.sign` mints a time-boxed signed GET URL (default 1 hour, 60 to 604800 seconds) for the original or, with `variant`, for one encoded variant (`thumb` / `medium` / `large` WebP, or a HEIC source's `display_jpeg`); a variant URL answers with the variant's own content type. A key without that variant throws `Run402ApiError` (`Asset sign failed (404): RESOURCE_NOT_FOUND: …`). The helper sends `ttl_seconds` and `variant` as given: one outside these rules is the gateway's 400, thrown as `Run402ApiError` with `details.field` (`ttl_seconds` with its `min` and `max`, or `variant`), on Run402 Cloud and Run402 Core alike.
 
 ### `assets.signMany(items, { ttl_seconds? })` — a page of private images in one request
 
-`assets.signMany` mints many URLs with one `POST /projects/v1/:project_id/storage/blobs/sign`: each item is `{ key, variant? }` (1 to 1000), and the result's `items` answer them in order with `signed_url`, or with `error` (`RESOURCE_NOT_FOUND`; `details.available` lists the variants a key has) for a key or variant the project lacks, so one stale row does not fail the page. One `ttl_seconds` covers every URL. Use it for a srcset or a gallery instead of one `assets.sign` per URL.
+`assets.signMany` mints many URLs with one `POST /projects/v1/:project_id/storage/blobs/sign`: each item is `{ key, variant? }` (1 to 1000), and the result's `items` answer them in order with `signed_url`, or with `error` (`RESOURCE_NOT_FOUND`; `details.available` lists the variants a key has) for a key or variant the project lacks, so one stale row does not fail the page. One `ttl_seconds` covers every URL. The gateway judges the item count, each item and the TTL: a bad one throws `Run402ApiError` naming the field (`items[3].variant`). Use it for a srcset or a gallery instead of one `assets.sign` per URL.
 
 ```ts
 import { assets, auth } from "@run402/functions";
@@ -915,7 +915,26 @@ The bundled version lands in the deploy response's `runtime_version` field; reso
 
 ## Errors
 
-All helpers throw on non-2xx responses.
+All helpers throw on non-2xx responses. The helper sends what it is given and hands function code the gateway's own refusal: every rule about what the API accepts (TTL ranges, variant and aspect enums, metadata rules, item counts, a prefix's leading `/`) is the gateway's, on Run402 Cloud and Run402 Core alike. What the helper refuses before a request is only what it alone knows: a missing or wrongly typed argument, its own runtime state (`RUN402_SERVICE_KEY`, `RUN402_PROJECT_ID`, the request it serves), and a value JSON cannot carry.
+
+### `Run402ApiError` — the gateway's refusal
+
+A refused call with no namespace class of its own (`assets.*`, `ai.*`, `cache.invalidate*`, the `auth` account calls, mailbox discovery in `email`) throws `Run402ApiError` (exported) with `status`, `code` (the envelope's, or `null` when the body was not JSON), `details` (on a validation refusal, `field` and its rule; always an object), `next_actions`, and `body`. `message` keeps the call's name and the status (`Asset put failed (400): …`), so a match on the old text still matches. Branch on `code` and `details.field`:
+
+```ts
+import { assets, Run402ApiError } from "@run402/functions";
+
+try {
+  await assets.sign(key, { ttl_seconds: 5 });
+} catch (err) {
+  if (err instanceof Run402ApiError && err.details.field === "ttl_seconds") {
+    // err.status === 400; err.details.min / err.details.max; err.next_actions
+  }
+  throw err;
+}
+```
+
+The namespace classes below (`R402DbError`, `Run402EventsPlatformError`, `Run402EmailPlatformError`, `R402SnapshotsError`, `Run402PushError`, `R402AppRepoError`, `Run402UploadError`, `Run402FunctionRunPlatformError`, `CacheInvalidationHostForbiddenError`) carry the same `details` and `next_actions`.
 
 ### `R402DbError` — `db()` / `adminDb()` failures
 
@@ -938,6 +957,8 @@ try {
     err.trace_id;   // gateway trace id (string) or null — for support tickets
     err.remote_code;// the gateway/PostgREST error code that shaped the message, or null
     err.body;       // full response body (parsed object, or raw string when unparseable)
+    err.details;    // the envelope's details (on a 400, `field` and its rule), or {}
+    err.next_actions; // the envelope's next_actions, or []
     if (err.status === 402 && err.remote_code === "QUOTA_EXCEEDED") { /* … */ }
   }
   throw err;
@@ -999,7 +1020,7 @@ try {
 
 ### `R402SnapshotsError` — `snapshots.*` failures
 
-`snapshots.*` throws `R402SnapshotsError` (exported) with `code` (the gateway's, e.g. `SNAPSHOT_MANUAL_CAP_EXCEEDED`, `CAPTURE_SIZE_LIMIT_EXCEEDED` when the project's table data is over the 128 MiB capture size limit, `STALE_RESTORE_CONFIRMATION`, `SNAPSHOT_RELEASE_NOT_RESTORABLE`; `VALIDATION_FAILED` with `field` for input checked before any request; `SNAPSHOTS_UNSUPPORTED` on a host without snapshots; `PROJECT_ID_MISSING` outside a function), `status`, `details`, `next_actions`, and `body`.
+`snapshots.*` throws `R402SnapshotsError` (exported) with `code` (the gateway's, e.g. `SNAPSHOT_MANUAL_CAP_EXCEEDED`, `CAPTURE_SIZE_LIMIT_EXCEEDED` when the project's table data is over the 128 MiB capture size limit, `STALE_RESTORE_CONFIRMATION`, `SNAPSHOT_RELEASE_NOT_RESTORABLE`; `VALIDATION_FAILED` (400) with `details.field` for a bad `label`, `metadata` or `release`; `SNAPSHOTS_UNSUPPORTED` on a host without snapshots; `PROJECT_ID_MISSING` outside a function), `status`, `details`, `next_actions`, and `body`.
 
 ### `Run402PushError` — `push.send()` failures
 
@@ -1028,7 +1049,7 @@ try {
 
 `repo.*` and `repos.*` throw `R402AppRepoError` (exported) with `code`, `status`, `details`, `next_actions`, and `body` from the gateway: `APP_REPO_NOT_FOUND` (404, with a `create_app_repo` next action), `APP_REPO_EXISTS` (409), `APP_REPO_CONFLICT` (409, `details: { head, base, conflicting_paths }`), `APP_REPO_FILE_TOO_LARGE` (422), `APP_REPO_DEFAULT_UNDELETABLE` (403), `QUOTA_EXCEEDED` (403, the organization's pooled storage), `VALIDATION_FAILED` (400). Local codes: `VALIDATION_FAILED` with `field` for input checked before any request (an `undefined` file value, a `confirm` that does not match), `APP_REPO_INVALID_JSON` when `readJson` finds a file that is not JSON, `APP_REPOS_UNSUPPORTED` on a host without app repos (Run402 Core), and `PROJECT_ID_MISSING` outside a deployed function. A missing file is not an error: reads return `null`.
 
-Other helpers still throw plain `Error` whose message includes the HTTP status and the response body so you can branch on `code` / `category` / `retryable` (the v1.34+ agent-operable error envelope).
+Every other gateway refusal is a `Run402ApiError` (above).
 
 ## Engines
 

@@ -52,7 +52,7 @@ The supported local routes are:
 | `GET /objects` | service key | list objects |
 | `GET /public/:key` | anonymous for public objects | read public object bytes |
 | `GET /blob/:key` | service key | read private or public object bytes |
-| `POST /blob/:key/sign` | service key | create a local signed-read URL |
+| `POST /blob/:key/sign` | service key | create a local signed-read URL; a `ttl_seconds` that is not an integer from 60 to 604800, or an unknown `variant`, is refused with 400 and `details.field` |
 | `DELETE /blob/:key` | service key | delete the mutable object mapping |
 | `GET /immutable/:sha256/:key` | anonymous if public | read retained immutable bytes |
 | `POST /cleanup` | service key | run conservative local cleanup |
