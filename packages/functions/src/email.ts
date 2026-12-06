@@ -1,3 +1,4 @@
+import { apiErrorFromResponse } from "./api-error.js";
 import { config } from "./config.js";
 
 interface EmailRawEnvelope {
@@ -177,7 +178,8 @@ export const email = (() => {
     const res = await fetch(config.API_BASE + "/mailboxes/v1", {
       headers: { Authorization: "Bearer " + config.SERVICE_KEY },
     });
-    if (!res.ok) throw new Error("Failed to discover mailbox: " + (await res.text()));
+    // gateway-refusal — the gateway's answer to the mailbox list, relayed as Run402ApiError
+    if (!res.ok) throw await apiErrorFromResponse(res, "Failed to discover mailbox");
     const data = (await res.json()) as MailboxListResponse;
     const mailboxes = data.mailboxes || [];
     const defaultOutboundId = data.mailbox_settings?.default_outbound_mailbox_id ?? null;
@@ -185,8 +187,10 @@ export const email = (() => {
       const selected = mailboxes.find((mailbox) => mailbox.mailbox_id === defaultOutboundId);
       if (!selected || selected.can_send === false || selected.status === "suspended" || selected.status === "tombstoned") {
         if (selected && isProviderBlocked(selected, data)) {
+          // local-check: sdk_normalization — the helper reads the provider readiness the mailbox list reported
           throw providerConfigurationError(data, mailboxes);
         }
+        // local-check: sdk_normalization — the helper picks the sending mailbox from the list the gateway returned
         throw new EmailConfigurationError(
           "Configured default outbound mailbox is not send-ready",
           "DEFAULT_MAILBOX_INVALID",
@@ -206,8 +210,10 @@ export const email = (() => {
     const sendReady = mailboxes.filter((mailbox) => mailbox.can_send !== false && mailbox.status !== "suspended" && mailbox.status !== "tombstoned");
     if (sendReady.length === 0) {
       if (mailboxes.length > 0 && isProviderBlocked(mailboxes[0]!, data)) {
+        // local-check: sdk_normalization — the helper reads the provider readiness the mailbox list reported
         throw providerConfigurationError(data, mailboxes);
       }
+      // local-check: sdk_normalization — the helper picks the sending mailbox from the list the gateway returned
       throw new EmailConfigurationError(
         "No active mailbox configured for this project",
         "DEFAULT_MAILBOX_REQUIRED",
@@ -220,6 +226,7 @@ export const email = (() => {
       );
     }
     if (sendReady.length > 1) {
+      // local-check: sdk_normalization — the helper picks the sending mailbox from the list the gateway returned
       throw new EmailConfigurationError(
         "Multiple active mailboxes found; configure default_outbound_mailbox_id before calling email.send()",
         "AMBIGUOUS_MAILBOX",
@@ -258,6 +265,7 @@ export const email = (() => {
         },
         body: JSON.stringify(body),
       });
+      // gateway-refusal — the gateway's answer to the send, relayed as Run402EmailPlatformError with its details and next_actions
       if (!res.ok) throw await sendFailure(res);
       return res.json() as Promise<EmailSendResult>;
     },

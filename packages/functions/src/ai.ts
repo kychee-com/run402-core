@@ -1,3 +1,4 @@
+import { apiErrorFromResponse } from "./api-error.js";
 import { config } from "./config.js";
 
 export interface TranslateOptions {
@@ -32,23 +33,6 @@ export interface GenerateImageResult {
   [key: string]: unknown;
 }
 
-const IMAGE_ASPECTS = new Set<string>(["square", "landscape", "portrait"]);
-
-async function readRuntimeError(res: Response): Promise<string> {
-  const errBody = await res.text();
-  try {
-    const parsed = JSON.parse(errBody) as {
-      code?: string;
-      error?: string;
-      message?: string;
-    };
-    const message = parsed.message || parsed.error || errBody;
-    return parsed.code ? `${parsed.code}: ${message}` : message;
-  } catch {
-    return errBody;
-  }
-}
-
 export const ai = {
   async translate(
     text: string,
@@ -67,14 +51,8 @@ export const ai = {
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      const errBody = await res.text();
-      let msg: string;
-      try {
-        msg = (JSON.parse(errBody) as { error?: string }).error || errBody;
-      } catch {
-        msg = errBody;
-      }
-      throw new Error("Translation failed (" + res.status + "): " + msg);
+      // gateway-refusal — the gateway's answer to this call, relayed as Run402ApiError
+      throw await apiErrorFromResponse(res, "Translation failed");
     }
     return res.json() as Promise<TranslateResult>;
   },
@@ -89,29 +67,22 @@ export const ai = {
       body: JSON.stringify({ text }),
     });
     if (!res.ok) {
-      const errBody = await res.text();
-      let msg: string;
-      try {
-        msg = (JSON.parse(errBody) as { error?: string }).error || errBody;
-      } catch {
-        msg = errBody;
-      }
-      throw new Error("Moderation failed (" + res.status + "): " + msg);
+      // gateway-refusal — the gateway's answer to this call, relayed as Run402ApiError
+      throw await apiErrorFromResponse(res, "Moderation failed");
     }
     return res.json() as Promise<ModerateResult>;
   },
 
   async generateImage(options: GenerateImageOptions): Promise<GenerateImageResult> {
     if (!options || typeof options !== "object") {
+      // local-check: argument — the options object is the call's own argument
       throw new Error("Image generation options are required");
     }
-    if (!options.prompt || typeof options.prompt !== "string" || !options.prompt.trim()) {
+    if (typeof options.prompt !== "string") {
+      // local-check: argument — the helper trims the prompt, so it must be a string; an empty one is the gateway's to refuse
       throw new Error("Image generation prompt is required");
     }
     const aspect = options.aspect ?? "square";
-    if (!IMAGE_ASPECTS.has(aspect)) {
-      throw new Error("Invalid image aspect: must be square, landscape, or portrait");
-    }
 
     const res = await fetch(config.API_BASE + "/generate-image/v1", {
       method: "POST",
@@ -125,8 +96,8 @@ export const ai = {
       }),
     });
     if (!res.ok) {
-      const msg = await readRuntimeError(res);
-      throw new Error("Image generation failed (" + res.status + "): " + msg);
+      // gateway-refusal — the gateway's answer to this call (a bad aspect or prompt included), relayed as Run402ApiError
+      throw await apiErrorFromResponse(res, "Image generation failed");
     }
     return res.json() as Promise<GenerateImageResult>;
   },

@@ -12,6 +12,33 @@ mock.module("./config.js", {
 });
 
 const { assets } = await import("./assets.js");
+const { Run402ApiError } = await import("./api-error.js");
+
+/** Answer every fetch with the gateway's 400 naming `field`; returns what was sent. */
+function refuse(field: string, code = "VALIDATION_FAILED", extra: Record<string, unknown> = {}) {
+  const sent: Array<{ url: string; init: RequestInit }> = [];
+  mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    sent.push({ url, init });
+    return new Response(
+      JSON.stringify({ code, message: `${field} is invalid`, details: { field, ...extra }, next_actions: [{ type: "edit_request" }] }),
+      { status: 400, headers: { "Content-Type": "application/json" } },
+    );
+  });
+  return sent;
+}
+
+/** A rejection that is the gateway's 400 for `field`, as Run402ApiError. */
+function gatewayRefused(label: string, field: string, code = "VALIDATION_FAILED") {
+  return (err: unknown) => {
+    assert.ok(err instanceof Run402ApiError, String(err));
+    assert.equal(err.status, 400);
+    assert.equal(err.code, code);
+    assert.equal(err.details.field, field);
+    assert.deepEqual(err.next_actions, [{ type: "edit_request" }]);
+    assert.ok(err.message.startsWith(`${label} (400): `), err.message);
+    return true;
+  };
+}
 
 const STUB_REF = {
   key: "images/avatar.png",
@@ -132,11 +159,13 @@ describe("assets.put — validation", () => {
     );
   });
 
-  it("throws for empty source bytes", async () => {
+  it("sends empty source bytes for the gateway to refuse", async () => {
+    const sent = refuse("body");
     await assert.rejects(
       async () => { await assets.put("file.bin", new Uint8Array([])); },
-      /bytes must be non-empty/,
+      gatewayRefused("Asset put failed", "body"),
     );
+    assert.equal(sent.length, 1);
   });
 
   it("throws for object source with both content and bytes", async () => {
@@ -156,7 +185,9 @@ describe("assets.put — validation", () => {
     );
     await assert.rejects(
       async () => { await assets.put("f.bin", new Uint8Array([1])); },
-      /Asset put failed \(402\): STORAGE_QUOTA_EXCEEDED: over limit/,
+      (err: unknown) =>
+        err instanceof Run402ApiError && err.status === 402 && err.code === "STORAGE_QUOTA_EXCEEDED"
+        && /Asset put failed \(402\): STORAGE_QUOTA_EXCEEDED: over limit/.test(err.message),
     );
   });
 });
@@ -322,22 +353,15 @@ describe("assets.put — v1.50 metadata + exifPolicy", () => {
     assert.equal(headers["x-run402-asset-exif-policy"], "strip");
   });
 
-  it("rejects invalid exifPolicy values BEFORE making the HTTP call", async () => {
-    let fetchCalled = false;
-    mock.method(globalThis, "fetch", async () => {
-      fetchCalled = true;
-      return new Response("{}", { status: 200 });
-    });
+  it("sends an unknown exifPolicy for the gateway to refuse", async () => {
+    const sent = refuse("x-run402-asset-exif-policy", "INVALID_EXIF_POLICY");
     await assert.rejects(
       async () => {
-        await assets.put("a.png", new Uint8Array([1]), {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          exifPolicy: "redact" as any,
-        });
+        await assets.put("a.png", new Uint8Array([1]), { exifPolicy: "redact" as never });
       },
-      /INVALID_EXIF_POLICY/,
+      gatewayRefused("Asset put failed", "x-run402-asset-exif-policy", "INVALID_EXIF_POLICY"),
     );
-    assert.equal(fetchCalled, false, "must validate before HTTP");
+    assert.equal((sent[0]!.init.headers as Record<string, string>)["x-run402-asset-exif-policy"], "redact");
   });
 
   it("encodes metadata as URL-safe base64 JSON in the x-run402-asset-metadata header", async () => {
@@ -363,39 +387,39 @@ describe("assets.put — v1.50 metadata + exifPolicy", () => {
     assert.equal(headers["x-run402-asset-metadata"], undefined);
   });
 
-  it("rejects nested-object metadata BEFORE the HTTP call", async () => {
+  it("sends nested-object metadata for the gateway to refuse", async () => {
+    const sent = refuse("x-run402-asset-metadata", "INVALID_ASSET_METADATA");
+    await assert.rejects(
+      async () => {
+        await assets.put("a.png", new Uint8Array([1]), { metadata: { exif: { camera: "Canon" } } as never });
+      },
+      gatewayRefused("Asset put failed", "x-run402-asset-metadata", "INVALID_ASSET_METADATA"),
+    );
+    assert.equal(sent.length, 1);
+  });
+
+  it("refuses a metadata value JSON cannot carry, since the header would change it", async () => {
     let fetchCalled = false;
     mock.method(globalThis, "fetch", async () => {
       fetchCalled = true;
       return new Response("{}", { status: 200 });
     });
     await assert.rejects(
-      async () => {
-        await assets.put("a.png", new Uint8Array([1]), {
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          metadata: { exif: { camera: "Canon" } } as any,
-        });
-      },
-      /INVALID_ASSET_METADATA.*nested/,
+      async () => { await assets.put("a.png", new Uint8Array([1]), { metadata: { ratio: Number.NaN } }); },
+      /INVALID_ASSET_METADATA: metadata\.ratio/,
     );
     assert.equal(fetchCalled, false);
   });
 
-  it("rejects metadata exceeding the 4 KB cap BEFORE the HTTP call", async () => {
-    let fetchCalled = false;
-    mock.method(globalThis, "fetch", async () => {
-      fetchCalled = true;
-      return new Response("{}", { status: 200 });
-    });
+  it("sends metadata over the 4 KB cap for the gateway to refuse", async () => {
+    const sent = refuse("x-run402-asset-metadata", "INVALID_ASSET_METADATA");
     await assert.rejects(
       async () => {
-        await assets.put("a.png", new Uint8Array([1]), {
-          metadata: { overflow: "x".repeat(5000) },
-        });
+        await assets.put("a.png", new Uint8Array([1]), { metadata: { overflow: "x".repeat(5000) } });
       },
-      /INVALID_ASSET_METADATA.*4096/,
+      gatewayRefused("Asset put failed", "x-run402-asset-metadata", "INVALID_ASSET_METADATA"),
     );
-    assert.equal(fetchCalled, false);
+    assert.equal(sent.length, 1);
   });
 
   it("widens v1.50 AssetRef fields from the response", async () => {
@@ -502,59 +526,49 @@ describe("assets.list — v1.50 sort + filter + new row fields", () => {
     assert.equal(row.image_exif_policy, "keep");
   });
 
-  it("rejects unknown filter keys BEFORE the HTTP call", async () => {
+  it("sends an unknown filter key for the gateway to refuse", async () => {
+    const sent = refuse("filter_customField", "INVALID_FILTER_KEY");
+    await assert.rejects(
+      async () => { await assets.list({ filter: { customField: "x" } as never }); },
+      gatewayRefused("Asset list failed", "filter_customField", "INVALID_FILTER_KEY"),
+    );
+    assert.match(sent[0]!.url, /filter_customField=x/);
+  });
+
+  it("refuses a filter that is not an object before the HTTP call", async () => {
     let fetchCalled = false;
     mock.method(globalThis, "fetch", async () => {
       fetchCalled = true;
       return new Response("{}", { status: 200 });
     });
-    await assert.rejects(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      async () => { await assets.list({ filter: { customField: "x" } as any }); },
-      /INVALID_FILTER_KEY/,
-    );
+    await assert.rejects(async () => { await assets.list({ filter: "tag" as never }); }, /INVALID_FILTER_KEY/);
     assert.equal(fetchCalled, false);
   });
 
-  it("rejects invalid sort values BEFORE the HTTP call", async () => {
-    let fetchCalled = false;
-    mock.method(globalThis, "fetch", async () => {
-      fetchCalled = true;
-      return new Response("{}", { status: 200 });
-    });
+  it("sends an unknown sort for the gateway to refuse", async () => {
+    const sent = refuse("sort", "INVALID_SORT");
     await assert.rejects(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      async () => { await assets.list({ sort: "size:asc" as any }); },
-      /INVALID_SORT/,
+      async () => { await assets.list({ sort: "size:asc" as never }); },
+      gatewayRefused("Asset list failed", "sort", "INVALID_SORT"),
     );
-    assert.equal(fetchCalled, false);
+    assert.match(sent[0]!.url, /sort=size%3Aasc/);
   });
 
-  it("rejects non-boolean filter.is_image BEFORE the HTTP call", async () => {
-    let fetchCalled = false;
-    mock.method(globalThis, "fetch", async () => {
-      fetchCalled = true;
-      return new Response("{}", { status: 200 });
-    });
+  it("sends a non-boolean filter.is_image for the gateway to refuse", async () => {
+    refuse("filter_is_image", "INVALID_FILTER_VALUE");
     await assert.rejects(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      async () => { await assets.list({ filter: { is_image: "yes" } as any }); },
-      /INVALID_FILTER_VALUE/,
+      async () => { await assets.list({ filter: { is_image: "yes" } as never }); },
+      gatewayRefused("Asset list failed", "filter_is_image", "INVALID_FILTER_VALUE"),
     );
-    assert.equal(fetchCalled, false);
   });
 
-  it("rejects non-integer dimension filters BEFORE the HTTP call", async () => {
-    let fetchCalled = false;
-    mock.method(globalThis, "fetch", async () => {
-      fetchCalled = true;
-      return new Response("{}", { status: 200 });
-    });
+  it("sends a non-integer dimension filter for the gateway to refuse", async () => {
+    const sent = refuse("filter_min_width", "INVALID_FILTER_VALUE");
     await assert.rejects(
       async () => { await assets.list({ filter: { min_width: 1.5 } }); },
-      /INVALID_FILTER_VALUE/,
+      gatewayRefused("Asset list failed", "filter_min_width", "INVALID_FILTER_VALUE"),
     );
-    assert.equal(fetchCalled, false);
+    assert.match(sent[0]!.url, /filter_min_width=1\.5/);
   });
 
   it("propagates cursor for pagination", async () => {
@@ -891,12 +905,29 @@ describe("assets.sign", () => {
     );
   });
 
-  it("rejects an unknown variant, a bad ttl, and an empty key before any HTTP call", async () => {
-    await assert.rejects(() => assets.sign("a.jpg", { variant: "huge" as never }), /variant must be one of/);
-    await assert.rejects(() => assets.sign("a.jpg", { ttl_seconds: 30 }), /ttl_seconds must be an integer/);
+  it("refuses an empty key before any HTTP call", async () => {
     await assert.rejects(() => assets.sign(""), /key must be a non-empty string/);
     assert.equal(captured, null);
   });
+
+  it("sends an unknown variant and a bad ttl for the gateway to refuse, naming the field", async () => {
+    let sent = refuse("variant");
+    await assert.rejects(() => assets.sign("a.jpg", { variant: "huge" as never }), gatewayRefused("Asset sign failed", "variant"));
+    assert.deepEqual(JSON.parse(String(sent[0]!.init.body)), { variant: "huge" });
+    mock.restoreAll();
+    sent = refuse("ttl_seconds", "VALIDATION_FAILED", { min: 60, max: 604800 });
+    await assert.rejects(
+      () => assets.sign("a.jpg", { ttl_seconds: 5 }),
+      (err: unknown) => {
+        gatewayRefused("Asset sign failed", "ttl_seconds")(err);
+        assert.equal((err as InstanceType<typeof Run402ApiError>).details.min, 60);
+        assert.equal((err as InstanceType<typeof Run402ApiError>).details.max, 604800);
+        return true;
+      },
+    );
+    assert.deepEqual(JSON.parse(String(sent[0]!.init.body)), { ttl_seconds: 5 });
+  });
+
 });
 
 describe("assets.signMany", () => {
@@ -967,18 +998,25 @@ describe("assets.signMany", () => {
     await assert.rejects(() => assets.signMany([{ key: "a.jpg" }]), /Asset sign failed \(400\): VALIDATION_FAILED/);
   });
 
-  it("rejects empty, oversized, keyless, unknown-variant and bad-ttl requests before any HTTP call", async () => {
-    await assert.rejects(() => assets.signMany([]), /1 to 1000 entries/);
-    await assert.rejects(
-      () => assets.signMany(Array.from({ length: 1001 }, (_, i) => ({ key: `k${i}` }))),
-      /1 to 1000 entries/,
-    );
-    await assert.rejects(() => assets.signMany([{ key: "" }]), /items\[0\]\.key must be a non-empty string/);
-    await assert.rejects(
-      () => assets.signMany([{ key: "a.jpg" }, { key: "a.jpg", variant: "huge" as never }]),
-      /items\[1\]\.variant must be one of/,
-    );
-    await assert.rejects(() => assets.signMany([{ key: "a.jpg" }], { ttl_seconds: 30 }), /ttl_seconds must be an integer/);
+  it("refuses items that are not an array before any HTTP call", async () => {
+    await assert.rejects(() => assets.signMany("a.jpg" as never), /items must be an array/);
     assert.equal(captured, null);
   });
+
+  it("sends empty, oversized, keyless, unknown-variant and bad-ttl requests for the gateway to refuse", async () => {
+    const cases: Array<[() => Promise<unknown>, string]> = [
+      [() => assets.signMany([]), "items"],
+      [() => assets.signMany(Array.from({ length: 1001 }, (_, i) => ({ key: `k${i}` }))), "items"],
+      [() => assets.signMany([{ key: "" }]), "items[0].key"],
+      [() => assets.signMany([{ key: "a.jpg" }, { key: "a.jpg", variant: "huge" as never }]), "items[1].variant"],
+      [() => assets.signMany([{ key: "a.jpg" }], { ttl_seconds: 30 }), "ttl_seconds"],
+    ];
+    for (const [call, field] of cases) {
+      mock.restoreAll();
+      const sent = refuse(field);
+      await assert.rejects(call, gatewayRefused("Asset sign failed", field));
+      assert.equal(sent.length, 1);
+    }
+  });
+
 });

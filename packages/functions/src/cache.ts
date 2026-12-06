@@ -28,6 +28,7 @@
  * @see the ssr-isr-cache spec (astro-ssr-runtime change)
  */
 
+import { apiErrorFromResponse } from "./api-error.js";
 import { config } from "./config.js";
 import { getCurrentContext, requireActiveContext } from "./runtime-context.js";
 
@@ -85,11 +86,17 @@ export class CacheInvalidationHostForbiddenError extends Error {
   readonly docs = "https://run402.com/errors/#R402_CACHE_INVALIDATION_HOST_FORBIDDEN";
   readonly host: string;
   readonly suggestedFix: string;
+  /** The gateway envelope's `details` (`{ host }`), or `{}` when it sent none. */
+  readonly details: Record<string, unknown>;
+  /** The gateway envelope's `next_actions`, or `[]` when it sent none. */
+  readonly next_actions: unknown[];
 
-  constructor(host: string) {
+  constructor(host: string, extra: { details?: Record<string, unknown>; next_actions?: unknown[] } = {}) {
     super(`host ${host} is not owned by the current project`);
     this.name = "CacheInvalidationHostForbiddenError";
     this.host = host;
+    this.details = extra.details ?? {};
+    this.next_actions = extra.next_actions ?? [];
     this.suggestedFix = `Use a host attached to your project. List your project's hosts with \`r.domains.list()\` or check Run402 dashboard. The cache layer rejects cross-project invalidations to preserve tenant isolation.`;
   }
 }
@@ -122,14 +129,25 @@ async function callCacheInvalidate(body: {
 
   if (response.status === 403) {
     const errBody = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    const host = typeof errBody.host === "string" ? errBody.host : (body.host ?? "");
-    throw new CacheInvalidationHostForbiddenError(host);
+    const details =
+      errBody.details !== null && typeof errBody.details === "object" && !Array.isArray(errBody.details)
+        ? (errBody.details as Record<string, unknown>)
+        : {};
+    const host =
+      typeof errBody.host === "string"
+        ? errBody.host
+        : typeof details.host === "string"
+          ? details.host
+          : (body.host ?? "");
+    // gateway-refusal — the gateway judged the host not this project's; relayed with its details and next_actions
+    throw new CacheInvalidationHostForbiddenError(host, {
+      details,
+      next_actions: Array.isArray(errBody.next_actions) ? errBody.next_actions : [],
+    });
   }
   if (!response.ok) {
-    const errBody = await response.text().catch(() => "");
-    throw new Error(
-      `cache.invalidate(${body.kind}) failed: HTTP ${response.status} ${errBody.slice(0, 200)}`,
-    );
+    // gateway-refusal — the gateway's answer to this call (a prefix without a leading "/" included), relayed as Run402ApiError
+    throw await apiErrorFromResponse(response, `cache.invalidate(${body.kind}) failed`);
   }
 
   const json = (await response.json()) as {
@@ -190,11 +208,13 @@ export async function invalidate(urlOrPath: string | URL): Promise<CacheInvalida
     // Path-string form: requires active request context to resolve host.
     const ctx = getCurrentContext();
     if (ctx === undefined || !ctx.active.value) {
+      // local-check: local_state — a path needs the host of the request being served, and there is none
       throw new CacheInvalidationHostRequiredError();
     }
     host = ctx.host.toLowerCase();
     path = urlOrPath;
   } else {
+    // local-check: argument — the helper reads the argument's form to find the host it targets
     throw new Error(
       `cache.invalidate: argument must be a URL, an "https://" URL string, or a path starting with "/". Got: ${typeof urlOrPath === "string" ? `"${urlOrPath}"` : typeof urlOrPath}`,
     );
@@ -213,10 +233,8 @@ export async function invalidate(urlOrPath: string | URL): Promise<CacheInvalida
  * Invalidate all cache rows under a path prefix on the given host.
  */
 export async function invalidatePrefix(opts: InvalidatePrefixOptions): Promise<CacheInvalidateResult> {
+  // local-check: argument — host is the call's own required argument, which the helper lower-cases
   if (!opts.host) throw new Error("cache.invalidatePrefix: host is required");
-  if (!opts.prefix || !opts.prefix.startsWith("/")) {
-    throw new Error("cache.invalidatePrefix: prefix must start with '/'");
-  }
   const result = await callCacheInvalidate({
     kind: "prefix",
     host: opts.host.toLowerCase(),
@@ -235,6 +253,7 @@ export async function invalidatePrefix(opts: InvalidatePrefixOptions): Promise<C
  * update, etc.) where targeted invalidation would be impractical.
  */
 export async function invalidateAll(opts: InvalidateAllOptions): Promise<CacheInvalidateResult> {
+  // local-check: argument — host is the call's own required argument, which the helper lower-cases
   if (!opts.host) throw new Error("cache.invalidateAll: host is required");
   const result = await callCacheInvalidate({
     kind: "all",
@@ -270,10 +289,12 @@ export async function invalidateMany(urls: Array<string | URL>): Promise<CacheIn
     if (u.startsWith("https://") || u.startsWith("http://")) return u;
     if (u.startsWith("/")) {
       if (ctx === undefined || !ctx.active.value) {
+        // local-check: local_state — a path needs the host of the request being served, and there is none
         throw new CacheInvalidationHostRequiredError();
       }
       return `https://${ctx.host}${u}`;
     }
+    // local-check: argument — the helper reads each entry's form to resolve it to a URL
     throw new Error(`cache.invalidateMany: invalid entry "${u}"`);
   });
 

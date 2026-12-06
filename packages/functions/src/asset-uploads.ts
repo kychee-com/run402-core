@@ -129,6 +129,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<{ 
   let parsed: Record<string, unknown> = {};
   try { parsed = text ? JSON.parse(text) as Record<string, unknown> : {}; } catch { parsed = { message: text }; }
   if (!res.ok) {
+    // gateway-refusal — the gateway's answer to this upload call, relayed as Run402UploadError with its details and next_actions
     throw new Run402UploadError(
       res.status,
       String(parsed.code ?? "UPLOAD_REQUEST_FAILED"),
@@ -141,6 +142,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<{ 
 
 function requireUploadId(uploadId: unknown, method: string): string {
   if (typeof uploadId !== "string" || !UPLOAD_ID_RE.test(uploadId)) {
+    // local-check: argument — the id goes into the request path as is, so anything but an upload id could address another route
     throw new Run402UploadError(400, "VALIDATION_FAILED", `assets.${method}: uploadId must be an upload id`);
   }
   return uploadId;
@@ -148,46 +150,17 @@ function requireUploadId(uploadId: unknown, method: string): string {
 
 function validateCreate(key: string, opts: CreateUploadOptions): void {
   const bad = (m: string) => new Run402UploadError(400, "VALIDATION_FAILED", `assets.createUpload: ${m}`);
+  // local-check: argument — key is the call's own required argument
   if (typeof key !== "string" || key === "") throw bad("key must be a non-empty string");
-  if (!opts || !Number.isInteger(opts.sizeBytes) || opts.sizeBytes < 1) throw bad("sizeBytes must be a positive integer");
-  if (typeof opts.contentType !== "string" || !opts.contentType.includes("/")) throw bad("contentType must be a MIME type");
-  if (opts.visibility !== undefined && opts.visibility !== "public" && opts.visibility !== "private") throw bad("visibility must be 'public' or 'private'");
-  if (opts.exifPolicy !== undefined && opts.exifPolicy !== "keep" && opts.exifPolicy !== "strip") throw bad("exifPolicy must be 'keep' or 'strip'");
-  if (opts.sha256 !== undefined && !/^[0-9a-f]{64}$/i.test(opts.sha256)) throw bad("sha256 must be 64 hex characters");
-  if (opts.immutable !== undefined && typeof opts.immutable !== "boolean") throw bad("immutable must be a boolean");
-  if (opts.owner !== undefined && (typeof opts.owner !== "string" || opts.owner.length < 1 || opts.owner.length > OWNER_MAX_LENGTH)) {
-    throw bad(`owner must be a string of 1 to ${OWNER_MAX_LENGTH} characters`);
-  }
-  if (opts.metadata !== undefined && (opts.metadata === null || typeof opts.metadata !== "object" || Array.isArray(opts.metadata))) {
-    throw bad("metadata must be an object of string, number, boolean or string[] values");
-  }
-  if (opts.onComplete !== undefined && (opts.onComplete === null || typeof opts.onComplete !== "object"
-    || typeof opts.onComplete.function !== "string" || !FUNCTION_NAME_RE.test(opts.onComplete.function))) {
-    throw bad("onComplete must be { function: <a function name of this project> }");
-  }
-  validateTtl(opts.ttlSeconds, "createUpload");
+  // local-check: argument — the options object is the call's own argument
+  if (!opts || typeof opts !== "object") throw bad("options must be an object");
   if (opts.video !== undefined) {
     const v = opts.video;
+    // local-check: argument — the helper reads video's fields to translate them to the wire's names
     if (v === null || typeof v !== "object" || Array.isArray(v)) throw bad("video must be { transcript?, language?, maxCostUsdMicros? }");
     const unknownField = Object.keys(v).find((k) => !["transcript", "language", "maxCostUsdMicros"].includes(k));
+    // local-check: sdk_normalization — the helper's camelCase-to-wire translation would drop a field it does not know
     if (unknownField) throw bad(`video has no field ${unknownField}; it takes { transcript?, language?, maxCostUsdMicros? }`);
-    if (!opts.contentType.toLowerCase().startsWith("video/")) throw bad("video may be declared only for a video/* contentType");
-    if (v.transcript !== undefined && typeof v.transcript !== "boolean") throw bad("video.transcript must be a boolean");
-    if (v.language !== undefined && (typeof v.language !== "string" || !/^[a-z]{2}$/.test(v.language))) {
-      throw bad("video.language must be a two-letter ISO 639-1 code, such as \"he\" or \"yi\"");
-    }
-    if (v.maxCostUsdMicros !== undefined && (!Number.isSafeInteger(v.maxCostUsdMicros) || v.maxCostUsdMicros < 1)) {
-      throw bad("video.maxCostUsdMicros must be a positive integer of micro-dollars");
-    }
-  }
-}
-
-const OWNER_MAX_LENGTH = 256;
-const FUNCTION_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
-
-function validateTtl(ttlSeconds: unknown, method: string): void {
-  if (ttlSeconds !== undefined && (typeof ttlSeconds !== "number" || !Number.isFinite(ttlSeconds))) {
-    throw new Run402UploadError(400, "VALIDATION_FAILED", `assets.${method}: ttlSeconds must be a number of seconds (60 to 21600)`);
   }
 }
 
@@ -201,7 +174,7 @@ export async function createUpload(key: string, opts: CreateUploadOptions): Prom
     immutable: opts.immutable,
     exif_policy: opts.exifPolicy,
     metadata: opts.metadata,
-    sha256: opts.sha256?.toLowerCase(),
+    sha256: typeof opts.sha256 === "string" ? opts.sha256.toLowerCase() : opts.sha256,
     owner: opts.owner,
     on_complete: opts.onComplete,
     ttl_seconds: opts.ttlSeconds,
@@ -216,11 +189,6 @@ export async function createUpload(key: string, opts: CreateUploadOptions): Prom
 
 export async function renewUpload(uploadId: string, opts: { partNumbers?: number[]; ttlSeconds?: number } = {}): Promise<UploadState> {
   const id = requireUploadId(uploadId, "renewUpload");
-  validateTtl(opts.ttlSeconds, "renewUpload");
-  if (opts.partNumbers !== undefined && (!Array.isArray(opts.partNumbers) || opts.partNumbers.length === 0
-    || opts.partNumbers.length > 64 || !opts.partNumbers.every((n) => Number.isInteger(n) && n >= 1))) {
-    throw new Run402UploadError(400, "VALIDATION_FAILED", "assets.renewUpload: partNumbers must be 1 to 64 part numbers (integers from 1)");
-  }
   const { body } = await call<UploadState>("POST", `/apply/v1/asset-uploads/${id}/urls`, {
     part_numbers: opts.partNumbers,
     ttl_seconds: opts.ttlSeconds,
@@ -311,6 +279,7 @@ async function handleOpen(opts: UploadsHandlerOptions, req: Request, owner: stri
   const functionName = opts.functionName ?? process.env.RUN402_FUNCTION_NAME;
   const wantsRuns = Boolean(opts.onComplete || opts.onFailed || opts.onVideo || opts.onVideoFailed);
   if (wantsRuns && !functionName) {
+    // local-check: local_state — RUN402_FUNCTION_NAME, the env var the helper reads, is unset and no functionName was given
     throw new Error("uploads.handler: onComplete needs functionName (RUN402_FUNCTION_NAME is not set here)");
   }
   const state = await createUpload(key, {

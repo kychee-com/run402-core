@@ -8,6 +8,7 @@
  * `r.project(id).apply({ assets: { put: [...] } })`.
  */
 
+import { apiErrorFromResponse } from "./api-error.js";
 import { config } from "./config.js";
 import { abortUpload, completeUpload, createUpload, getUpload, renewUpload } from "./asset-uploads.js";
 
@@ -48,8 +49,8 @@ export interface AssetPutOptions {
    * Caller-provided per-key metadata persisted to
    * `internal.blobs.metadata`. Flat object; values must be string, number,
    * boolean, or string[]. Nested objects are rejected. Serialized size cap:
-   * 4 KB. Validated client-side before any HTTP call so bad shapes surface
-   * as `Error` ("INVALID_ASSET_METADATA: …") rather than HTTP 400 round-trips.
+   * 4 KB. The gateway judges these rules: a bad shape throws `Run402ApiError`
+   * (`code: "INVALID_ASSET_METADATA"`, `details.field`).
    *
    * Last-write-wins on re-upload — omitting `metadata` on a subsequent put
    * for the same key clears any previously-stored metadata.
@@ -246,6 +247,7 @@ function normalizeSource(source: AssetPutSourceInput): Uint8Array {
   }
   if (source && typeof source === "object") {
     if (source.content !== undefined && source.bytes !== undefined) {
+      // local-check: argument — the source is the call's own argument, and it names two byte sources
       throw new Error(
         "assets.put: provide exactly one of `content` or `bytes` in source",
       );
@@ -257,6 +259,7 @@ function normalizeSource(source: AssetPutSourceInput): Uint8Array {
       return source.bytes;
     }
   }
+  // local-check: argument — the source is the call's own argument, of a type the helper cannot read bytes from
   throw new Error(
     "assets.put: source must be a string, Uint8Array, or { content | bytes } object",
   );
@@ -376,91 +379,25 @@ function widenAssetRef(raw: Record<string, unknown>): AssetRef {
   };
 }
 
-// ---------------------------------------------------------------------------
-// v1.50 — SDK-side metadata + exifPolicy validation. Mirrors the gateway's
-// `services/asset-metadata-validation.ts` exactly so client errors surface
-// before the HTTP call. We deliberately do NOT import from the gateway —
-// `@run402/functions` is bundled into deployed function code and must have
-// zero gateway-package dependencies.
-// ---------------------------------------------------------------------------
-
-const METADATA_MAX_BYTES = 4096;
-
-/** Validate caller-supplied metadata. Throws Error("INVALID_ASSET_METADATA: …")
- *  on any rule violation. */
-function validateMetadataClientSide(
-  input: Record<string, unknown>,
-): Record<string, string | number | boolean | string[]> {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
-    throw new Error("INVALID_ASSET_METADATA: metadata must be a flat JSON object");
+/**
+ * Values JSON would drop or rewrite on the way into the metadata header (a
+ * non-finite number becomes `null`; a function, symbol or `undefined` inside
+ * an array disappears or becomes `null`), so the gateway could never judge
+ * what the caller passed. Every other rule (flat shape, string arrays, the
+ * 4 KB cap) is the gateway's.
+ */
+function unencodableMetadataValue(metadata: unknown): string | null {
+  if (metadata === null || typeof metadata !== "object") return null;
+  for (const [key, value] of Object.entries(metadata as Record<string, unknown>)) {
+    if (typeof value === "number" && !Number.isFinite(value)) return key;
+    if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") return key;
   }
-  const out: Record<string, string | number | boolean | string[]> = {};
-  for (const [key, value] of Object.entries(input)) {
-    if (typeof key !== "string" || key.length === 0) {
-      throw new Error("INVALID_ASSET_METADATA: metadata keys must be non-empty strings");
-    }
-    if (value === null || value === undefined) continue;
-    if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i++) {
-        if (typeof value[i] !== "string") {
-          throw new Error(
-            `INVALID_ASSET_METADATA: metadata.${key}[${i}] must be a string (no mixed-type arrays)`,
-          );
-        }
-      }
-      out[key] = value as string[];
-      continue;
-    }
-    if (typeof value === "object") {
-      throw new Error(
-        `INVALID_ASSET_METADATA: metadata.${key} must not be a nested object (flat shape only)`,
-      );
-    }
-    if (typeof value === "number") {
-      if (!Number.isFinite(value)) {
-        throw new Error(
-          `INVALID_ASSET_METADATA: metadata.${key} number value must be finite`,
-        );
-      }
-      out[key] = value;
-      continue;
-    }
-    if (typeof value === "string" || typeof value === "boolean") {
-      out[key] = value;
-      continue;
-    }
-    throw new Error(
-      `INVALID_ASSET_METADATA: metadata.${key} has unsupported value type ${typeof value}`,
-    );
-  }
-  const serialized = JSON.stringify(out);
-  // Use UTF-8 byte length (matches the gateway-side Buffer.byteLength check).
-  const byteLength =
-    typeof TextEncoder !== "undefined"
-      ? new TextEncoder().encode(serialized).byteLength
-      : serialized.length;
-  if (byteLength > METADATA_MAX_BYTES) {
-    throw new Error(
-      `INVALID_ASSET_METADATA: serialized size ${byteLength} bytes exceeds the ${METADATA_MAX_BYTES}-byte cap`,
-    );
-  }
-  return out;
+  return null;
 }
 
-/** Validate the exifPolicy enum value. Throws on invalid input. */
-function validateExifPolicyClientSide(input: unknown): "keep" | "strip" {
-  if (input === undefined || input === null || input === "") return "keep";
-  if (input === "keep" || input === "strip") return input;
-  throw new Error(
-    `INVALID_EXIF_POLICY: exifPolicy must be 'keep' or 'strip'; got ${JSON.stringify(input)}`,
-  );
-}
-
-/** Encode a validated metadata object as the URL-safe base64 UTF-8 JSON
- *  header value the gateway expects on `x-run402-asset-metadata`. */
-function encodeMetadataHeader(
-  metadata: Record<string, string | number | boolean | string[]>,
-): string {
+/** Encode a metadata object as the URL-safe base64 UTF-8 JSON header value
+ *  the gateway expects on `x-run402-asset-metadata`. */
+function encodeMetadataHeader(metadata: unknown): string {
   const json = JSON.stringify(metadata);
   if (typeof Buffer !== "undefined") {
     return Buffer.from(json, "utf8").toString("base64url");
@@ -474,21 +411,6 @@ function encodeMetadataHeader(
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
-}
-
-async function readErrorMessage(res: Response): Promise<string> {
-  const text = await res.text();
-  try {
-    const parsed = JSON.parse(text) as {
-      code?: string;
-      error?: string;
-      message?: string;
-    };
-    const msg = parsed.message || parsed.error || text;
-    return parsed.code ? `${parsed.code}: ${msg}` : msg;
-  } catch {
-    return text;
-  }
 }
 
 export const assets = {
@@ -520,25 +442,22 @@ export const assets = {
     opts: AssetPutOptions = {},
   ): Promise<AssetRef> {
     if (typeof key !== "string" || key === "") {
+      // local-check: argument — key is the call's own required argument
       throw new Error("assets.put: key must be a non-empty string");
     }
     const bytes = normalizeSource(source);
-    if (bytes.byteLength === 0) {
-      throw new Error("assets.put: bytes must be non-empty");
-    }
     const contentType = opts.contentType ?? guessContentType(key);
     const visibility: AssetVisibility = opts.visibility ?? "public";
     const immutable = opts.immutable ?? true;
 
-    // v1.50 — validate metadata + exifPolicy BEFORE the HTTP round-trip so
-    // bad client shapes surface as JS Errors with INVALID_ASSET_METADATA /
-    // INVALID_EXIF_POLICY codes rather than gateway 400s. Mirrors the
-    // gateway-side validator's rules exactly.
-    const validatedMetadata =
-      opts.metadata !== undefined
-        ? validateMetadataClientSide(opts.metadata)
-        : null;
-    const exifPolicy = validateExifPolicyClientSide(opts.exifPolicy);
+    // The gateway judges metadata and exifPolicy (INVALID_ASSET_METADATA /
+    // INVALID_EXIF_POLICY); the helper only refuses what its header encoding
+    // would silently change.
+    const unencodable = unencodableMetadataValue(opts.metadata);
+    if (unencodable !== null) {
+      // local-check: sdk_normalization — the header's JSON encoding would drop or rewrite this value before the gateway saw it
+      throw new Error(`INVALID_ASSET_METADATA: metadata.${unencodable} has a value JSON cannot carry`);
+    }
 
     // Slice into a fresh ArrayBuffer so the fetch body is a `BufferSource`
     // (Uint8Array<ArrayBufferLike> stopped matching the DOM `BodyInit` union
@@ -556,10 +475,10 @@ export const assets = {
       "x-run402-asset-immutable": immutable ? "true" : "false",
       // Always send exif-policy; gateway defaults to 'keep' when absent,
       // but explicit value makes the wire shape self-documenting.
-      "x-run402-asset-exif-policy": exifPolicy,
+      "x-run402-asset-exif-policy": String(opts.exifPolicy ?? "keep"),
     };
-    if (validatedMetadata !== null) {
-      headers["x-run402-asset-metadata"] = encodeMetadataHeader(validatedMetadata);
+    if (opts.metadata !== undefined && opts.metadata !== null) {
+      headers["x-run402-asset-metadata"] = encodeMetadataHeader(opts.metadata);
     }
 
     const res = await fetch(config.API_BASE + "/apply/v1/service-asset-put", {
@@ -568,9 +487,8 @@ export const assets = {
       body: buf,
     });
     if (!res.ok) {
-      throw new Error(
-        "Asset put failed (" + res.status + "): " + (await readErrorMessage(res)),
-      );
+      // gateway-refusal — the gateway's answer to this call, relayed as Run402ApiError
+      throw await apiErrorFromResponse(res, "Asset put failed");
     }
     const raw = (await res.json()) as Record<string, unknown>;
     return widenAssetRef(raw);
@@ -581,15 +499,20 @@ export const assets = {
    *
    * Defaults: `sort: 'key:asc'`, `limit: 100`. Supply `filter` to constrain
    * results to indexed predicates (uploadedBy, tag, format, isImage, plus
-   * dimension ranges). Unknown filter keys throw before the HTTP call.
+   * dimension ranges). The gateway judges sort and filter values: a bad one
+   * throws `Run402ApiError` (`INVALID_SORT`, `INVALID_FILTER_KEY`,
+   * `INVALID_FILTER_VALUE`) naming the `filter_<key>` it refused.
    *
    * Returns the rows in the order specified by `sort`, with a `next_cursor`
    * for keyset pagination. The cursor is opaque — pass it back as-is on the
    * next call.
    */
   async list(opts: AssetsListOptions = {}): Promise<AssetsListResult> {
-    const validatedFilter = validateListFilterClientSide(opts.filter);
-    const validatedSort = validateListSortClientSide(opts.sort);
+    const filter = opts.filter;
+    if (filter !== undefined && filter !== null && (typeof filter !== "object" || Array.isArray(filter))) {
+      // local-check: argument — the helper spreads filter into filter_<key> parameters, so it must be an object
+      throw new Error("INVALID_FILTER_KEY: filter must be an object");
+    }
 
     const params = new URLSearchParams();
     if (opts.prefix !== undefined && opts.prefix !== "") {
@@ -601,12 +524,12 @@ export const assets = {
     if (opts.cursor !== undefined && opts.cursor !== "") {
       params.set("cursor", opts.cursor);
     }
-    if (validatedSort !== "key:asc") {
-      // Default omitted; explicit non-default sent.
-      params.set("sort", validatedSort);
+    if (opts.sort !== undefined && opts.sort !== null && (opts.sort as string) !== "" && opts.sort !== "key:asc") {
+      // Default omitted; anything else sent for the gateway to judge.
+      params.set("sort", String(opts.sort));
     }
-    if (validatedFilter) {
-      for (const [k, v] of Object.entries(validatedFilter)) {
+    if (filter) {
+      for (const [k, v] of Object.entries(filter)) {
         if (v === undefined) continue;
         params.set(`filter_${k}`, String(v));
       }
@@ -621,9 +544,8 @@ export const assets = {
       headers: serviceKeyHeaders(),
     });
     if (!res.ok) {
-      throw new Error(
-        "Asset list failed (" + res.status + "): " + (await readErrorMessage(res)),
-      );
+      // gateway-refusal — the gateway's answer to this call, relayed as Run402ApiError
+      throw await apiErrorFromResponse(res, "Asset list failed");
     }
     const json = (await res.json()) as {
       blobs: Array<Record<string, unknown>>;
@@ -671,6 +593,7 @@ export const assets = {
    */
   async delete(key: string): Promise<AssetDeleteResult> {
     if (typeof key !== "string" || key === "") {
+      // local-check: argument — key is the call's own required argument, and it builds the request path
       throw new Error("assets.delete: key must be a non-empty string");
     }
     const res = await fetch(
@@ -681,9 +604,8 @@ export const assets = {
       },
     );
     if (!res.ok) {
-      throw new Error(
-        "Asset delete failed (" + res.status + "): " + (await readErrorMessage(res)),
-      );
+      // gateway-refusal — the gateway's answer to this call, relayed as Run402ApiError
+      throw await apiErrorFromResponse(res, "Asset delete failed");
     }
     const raw = (await res.json()) as Record<string, unknown>;
     const inv = raw.cache_invalidation as Record<string, unknown> | null | undefined;
@@ -717,7 +639,8 @@ export const assets = {
    * (`video_web`, `video_poster`, `video_transcript`; see `AssetRef.video`),
    * instead of the original; the URL then answers with that object's own
    * content type. `ttl_seconds` is 60 to
-   * 604800 (7 days), default 3600.
+   * 604800 (7 days), default 3600; the gateway judges both, and a bad one
+   * throws `Run402ApiError` with `details.field`.
    *
    * On Run402 Cloud the URL is a CloudFront link signed for that one object:
    * use it as is (any change to it answers 403). Any origin can read it
@@ -735,21 +658,12 @@ export const assets = {
    */
   async sign(key: string, opts: AssetSignOptions = {}): Promise<AssetSignResult> {
     if (typeof key !== "string" || key === "") {
+      // local-check: argument — key is the call's own required argument, and it builds the request path
       throw new Error("assets.sign: key must be a non-empty string");
     }
     const body: Record<string, unknown> = {};
-    if (opts.ttl_seconds !== undefined) {
-      if (!Number.isInteger(opts.ttl_seconds) || opts.ttl_seconds < 60 || opts.ttl_seconds > 604800) {
-        throw new Error("assets.sign: ttl_seconds must be an integer from 60 to 604800");
-      }
-      body.ttl_seconds = opts.ttl_seconds;
-    }
-    if (opts.variant !== undefined) {
-      if (!(ASSET_SIGN_VARIANTS as readonly string[]).includes(opts.variant)) {
-        throw new Error(`assets.sign: variant must be one of ${ASSET_SIGN_VARIANTS.join(", ")}`);
-      }
-      body.variant = opts.variant;
-    }
+    if (opts.ttl_seconds !== undefined) body.ttl_seconds = opts.ttl_seconds;
+    if (opts.variant !== undefined) body.variant = opts.variant;
     const res = await fetch(
       storageBase() + "/blob/" + key.split("/").map(encodeURIComponent).join("/") + "/sign",
       {
@@ -759,9 +673,8 @@ export const assets = {
       },
     );
     if (!res.ok) {
-      throw new Error(
-        "Asset sign failed (" + res.status + "): " + (await readErrorMessage(res)),
-      );
+      // gateway-refusal — the gateway's answer (a bad ttl_seconds or variant included), relayed as Run402ApiError
+      throw await apiErrorFromResponse(res, "Asset sign failed");
     }
     const raw = (await res.json()) as Record<string, unknown>;
     return {
@@ -782,8 +695,9 @@ export const assets = {
    * `details.available` for a missing variant) when the project lacks that
    * key or variant, so one stale row does not fail the page. One
    * `ttl_seconds` (60 to 604800, default 3600) covers every URL. 1 to 1000
-   * items; a bad item, an unknown variant or a bad TTL throws before any
-   * request. Each URL is the same CDN link `assets.sign` returns.
+   * items; the gateway judges the items and the TTL, and a bad one throws
+   * `Run402ApiError` naming the field (`items[3].variant`). Each URL is the
+   * same CDN link `assets.sign` returns.
    *
    * @example
    *   const ref = assets.fromRef(row.photo);
@@ -794,35 +708,20 @@ export const assets = {
    *   const [thumb, medium] = items.map((i) => i.signed_url);
    */
   async signMany(items: readonly AssetSignManyRequestItem[], opts: AssetSignManyOptions = {}): Promise<AssetSignManyResult> {
-    if (!Array.isArray(items) || items.length === 0 || items.length > ASSET_SIGN_MANY_MAX_ITEMS) {
+    if (!Array.isArray(items)) {
+      // local-check: argument — items is the call's own argument, and it must be an array
       throw new Error(`assets.signMany: items must be an array of 1 to ${ASSET_SIGN_MANY_MAX_ITEMS} entries`);
     }
-    const wireItems = items.map((item, i) => {
-      if (!item || typeof item.key !== "string" || item.key === "") {
-        throw new Error(`assets.signMany: items[${i}].key must be a non-empty string`);
-      }
-      if (item.variant === undefined) return { key: item.key };
-      if (!(ASSET_SIGN_VARIANTS as readonly string[]).includes(item.variant)) {
-        throw new Error(`assets.signMany: items[${i}].variant must be one of ${ASSET_SIGN_VARIANTS.join(", ")}`);
-      }
-      return { key: item.key, variant: item.variant };
-    });
-    const body: Record<string, unknown> = { items: wireItems };
-    if (opts.ttl_seconds !== undefined) {
-      if (!Number.isInteger(opts.ttl_seconds) || opts.ttl_seconds < 60 || opts.ttl_seconds > 604800) {
-        throw new Error("assets.signMany: ttl_seconds must be an integer from 60 to 604800");
-      }
-      body.ttl_seconds = opts.ttl_seconds;
-    }
+    const body: Record<string, unknown> = { items };
+    if (opts.ttl_seconds !== undefined) body.ttl_seconds = opts.ttl_seconds;
     const res = await fetch(storageBase() + "/blobs/sign", {
       method: "POST",
       headers: { ...serviceKeyHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      throw new Error(
-        "Asset sign failed (" + res.status + "): " + (await readErrorMessage(res)),
-      );
+      // gateway-refusal — the gateway's answer (a bad item count, item, variant or ttl_seconds included), relayed as Run402ApiError
+      throw await apiErrorFromResponse(res, "Asset sign failed");
     }
     const raw = (await res.json()) as Record<string, unknown>;
     const rawItems = Array.isArray(raw.items) ? (raw.items as Array<Record<string, unknown>>) : [];
@@ -882,9 +781,11 @@ export const assets = {
    */
   fromRef(raw: unknown): AssetRef {
     if (raw === null || raw === undefined) {
+      // local-check: argument — the stored ref is the call's own required argument
       throw new Error("assets.fromRef: input is null/undefined");
     }
     if (typeof raw !== "object" || Array.isArray(raw)) {
+      // local-check: argument — the helper reads the stored ref's fields, so it must be a plain object
       throw new Error("assets.fromRef: input must be a plain object");
     }
     return widenAssetRef(raw as Record<string, unknown>);
@@ -907,17 +808,6 @@ export interface AssetsListFilter {
   min_height?: number;
   max_height?: number;
 }
-
-const ASSETS_LIST_FILTER_KEYS = [
-  "uploaded_by",
-  "tag",
-  "format",
-  "is_image",
-  "min_width",
-  "max_width",
-  "min_height",
-  "max_height",
-] as const;
 
 export interface AssetsListOptions {
   prefix?: string;
@@ -1103,46 +993,4 @@ function listRowUrls(row: Record<string, unknown>): Partial<AssetListRow> {
 export interface AssetsListResult {
   blobs: AssetListRow[];
   next_cursor: string | null;
-}
-
-function validateListSortClientSide(input: unknown): AssetsListSort {
-  if (input === undefined || input === null || input === "") return "key:asc";
-  if (input === "key:asc" || input === "createdAt:asc" || input === "createdAt:desc") {
-    return input;
-  }
-  throw new Error(
-    `INVALID_SORT: sort must be one of 'key:asc' | 'createdAt:asc' | 'createdAt:desc'; got ${JSON.stringify(input)}`,
-  );
-}
-
-function validateListFilterClientSide(
-  input: AssetsListFilter | undefined,
-): AssetsListFilter | null {
-  if (input === undefined || input === null) return null;
-  if (typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("INVALID_FILTER_KEY: filter must be an object");
-  }
-  const allowed = new Set(ASSETS_LIST_FILTER_KEYS as readonly string[]);
-  for (const key of Object.keys(input)) {
-    if (!allowed.has(key)) {
-      throw new Error(
-        `INVALID_FILTER_KEY: unknown filter key '${key}'. Allowed: ${ASSETS_LIST_FILTER_KEYS.join(", ")}`,
-      );
-    }
-  }
-  // Type narrowing for each key (mirrors the gateway-side parser).
-  if (input.is_image !== undefined && typeof input.is_image !== "boolean") {
-    throw new Error("INVALID_FILTER_VALUE: filter.is_image must be a boolean");
-  }
-  for (const dimKey of ["min_width", "max_width", "min_height", "max_height"] as const) {
-    const v = input[dimKey];
-    if (v !== undefined) {
-      if (typeof v !== "number" || !Number.isFinite(v) || !Number.isInteger(v) || v < 0) {
-        throw new Error(
-          `INVALID_FILTER_VALUE: filter.${dimKey} must be a non-negative integer; got ${JSON.stringify(v)}`,
-        );
-      }
-    }
-  }
-  return input;
 }

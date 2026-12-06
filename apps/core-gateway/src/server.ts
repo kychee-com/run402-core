@@ -2344,13 +2344,38 @@ function signedReadTtlInput(body: unknown): number | undefined {
   if (typeof body !== "object" || Array.isArray(body)) {
     throw new RangeError("Signed-read body must be a JSON object.");
   }
-  const ttl = (body as Record<string, unknown>).ttl_seconds;
+  const record = body as Record<string, unknown>;
+  // The sign rules Run402 Cloud states for the same route: `variant` names a
+  // signable kind, and `ttl_seconds` is an integer from 60 to 7 days.
+  if (record.variant !== undefined && (typeof record.variant !== "string" || !SIGNABLE_VARIANT_KINDS.includes(record.variant))) {
+    throw new StorageValidationError("invalid_variant", `variant must be one of: ${SIGNABLE_VARIANT_KINDS.join(", ")}`, {
+      field: "variant",
+      allowed: [...SIGNABLE_VARIANT_KINDS],
+    });
+  }
+  const ttl = record.ttl_seconds;
   if (ttl === undefined) return undefined;
-  if (typeof ttl !== "number" || !Number.isFinite(ttl)) {
-    throw new RangeError("ttl_seconds must be a number.");
+  if (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < SIGN_TTL_MIN_SECONDS || ttl > SIGN_TTL_MAX_SECONDS) {
+    throw new StorageValidationError(
+      "invalid_ttl",
+      `ttl_seconds must be an integer from ${SIGN_TTL_MIN_SECONDS} to ${SIGN_TTL_MAX_SECONDS} (7 days)`,
+      { field: "ttl_seconds", min: SIGN_TTL_MIN_SECONDS, max: SIGN_TTL_MAX_SECONDS },
+    );
   }
   return ttl;
 }
+
+const SIGN_TTL_MIN_SECONDS = 60;
+const SIGN_TTL_MAX_SECONDS = 604800;
+const SIGNABLE_VARIANT_KINDS: readonly string[] = [
+  "thumb",
+  "medium",
+  "large",
+  "display_jpeg",
+  "video_web",
+  "video_poster",
+  "video_transcript",
+];
 
 function requestBodyBytes(body: unknown): Uint8Array {
   if (body instanceof Uint8Array) return body;

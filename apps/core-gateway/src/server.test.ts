@@ -1454,7 +1454,27 @@ test("storage routes upload, serve, sign, preserve immutable versions, delete, a
     body: { ttl_seconds: 60 },
   }, runtime);
   assert.equal(sign.status, 201);
-  const signedUrl = new URL((sign.body as { signed_url: string }).signed_url);
+  for (const [body, field] of [
+    [{ ttl_seconds: 5 }, "ttl_seconds"],
+    [{ ttl_seconds: 604801 }, "ttl_seconds"],
+    [{ ttl_seconds: 90.5 }, "ttl_seconds"],
+    [{ variant: "huge" }, "variant"],
+  ] as const) {
+    const refused = await coreGatewayResponse({
+      method: "POST",
+      pathname: `/projects/v1/${project.project_id}/storage/blob/private/report.txt/sign`,
+      headers,
+      body,
+    }, runtime);
+    assert.equal(refused.status, 400, JSON.stringify(body));
+    const details = (refused.body as { details?: Record<string, unknown> }).details ?? {};
+    assert.equal(details.field, field);
+    if (field === "ttl_seconds") {
+      assert.equal(details.min, 60);
+      assert.equal(details.max, 604800);
+    }
+  }
+  const signedUrl =new URL((sign.body as { signed_url: string }).signed_url);
   const signedRead = await coreGatewayResponse({
     method: "GET",
     pathname: `${signedUrl.pathname}${signedUrl.search}`,

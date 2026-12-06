@@ -12,6 +12,7 @@ mock.module("./config.js", {
 });
 
 const { ai } = await import("./ai.js");
+const { Run402ApiError } = await import("./api-error.js");
 
 describe("ai.translate", () => {
   let lastFetchUrl = "";
@@ -58,7 +59,8 @@ describe("ai.translate", () => {
     );
     await assert.rejects(
       async () => { await ai.translate("x", "es"); },
-      /Translation failed \(429\)/,
+      (err: unknown) =>
+        err instanceof Run402ApiError && err.status === 429 && /Translation failed \(429\)/.test(err.message),
     );
   });
 });
@@ -150,36 +152,61 @@ describe("ai.generateImage", () => {
     }));
   });
 
-  it("rejects invalid aspects before sending a request", async () => {
-    let called = false;
-    mock.method(globalThis, "fetch", async () => {
-      called = true;
-      return new Response("{}", { status: 200 });
+  it("relays the gateway's refusal of a bad aspect as Run402ApiError", async () => {
+    let sent = "";
+    mock.method(globalThis, "fetch", async (_url: string, opts: RequestInit) => {
+      sent = opts.body as string;
+      return new Response(JSON.stringify({
+        code: "VALIDATION_FAILED",
+        message: "invalid aspect, must be one of: square, landscape, portrait",
+        details: { field: "aspect", allowed: ["square", "landscape", "portrait"] },
+        next_actions: [{ type: "edit_request" }],
+      }), { status: 400, headers: { "Content-Type": "application/json" } });
     });
 
     await assert.rejects(
       async () => {
         await ai.generateImage({ prompt: "x", aspect: "panorama" as never });
       },
-      /Invalid image aspect/,
+      (err: unknown) => {
+        assert.ok(err instanceof Run402ApiError);
+        assert.equal(err.status, 400);
+        assert.equal(err.code, "VALIDATION_FAILED");
+        assert.equal(err.details.field, "aspect");
+        assert.deepEqual(err.next_actions, [{ type: "edit_request" }]);
+        assert.match(err.message, /^Image generation failed \(400\)/);
+        return true;
+      },
     );
-    assert.equal(called, false);
+    assert.equal(JSON.parse(sent).aspect, "panorama");
   });
 
-  it("rejects missing prompt before sending a request", async () => {
-    let called = false;
+  it("sends a blank prompt for the gateway to judge, and refuses a missing one locally", async () => {
+    let called = 0;
     mock.method(globalThis, "fetch", async () => {
-      called = true;
-      return new Response("{}", { status: 200 });
+      called++;
+      return new Response(JSON.stringify({
+        code: "VALIDATION_FAILED",
+        message: "prompt is required",
+        details: { field: "prompt", min: 1, max: 1000 },
+      }), { status: 400 });
     });
 
     await assert.rejects(
       async () => {
         await ai.generateImage({ prompt: "   " });
       },
+      (err: unknown) => err instanceof Run402ApiError && err.details.field === "prompt",
+    );
+    assert.equal(called, 1);
+
+    await assert.rejects(
+      async () => {
+        await ai.generateImage({} as never);
+      },
       /prompt is required/,
     );
-    assert.equal(called, false);
+    assert.equal(called, 1);
   });
 
   it("surfaces quota and spend-cap errors as ordinary runtime errors", async () => {

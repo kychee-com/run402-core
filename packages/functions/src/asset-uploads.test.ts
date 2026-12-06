@@ -55,53 +55,65 @@ describe("assets.*Upload primitives", () => {
     });
   });
 
-  it("createUpload sends a video declaration in snake_case, and refuses one on a file that is not a video", async () => {
-    const calls = gateway(() => ({ status: 201, body: state() }));
+  it("createUpload sends a video declaration in snake_case, and relays the gateway's refusal of one on a file that is not a video", async () => {
+    const calls = gateway((c) => {
+      const video = (c.body as { content_type?: string }).content_type;
+      return String(video).startsWith("video/")
+        ? { status: 201, body: state() }
+        : { status: 400, body: { code: "VALIDATION_FAILED", message: "video may be declared only for a video/* content_type", details: { field: "video" } } };
+    });
     await assets.createUpload("videos/m1/rachel.mov", {
       sizeBytes: 20 * 1024 * 1024, contentType: "video/quicktime", video: { transcript: true, language: "yi", maxCostUsdMicros: 600000 },
     });
     assert.deepEqual((calls[0]!.body as { video: unknown }).video, { transcript: true, language: "yi", max_cost_usd_micros: 600000 });
-    await assert.rejects(assets.createUpload("a.zip", { sizeBytes: 1, contentType: "application/zip", video: { transcript: true } }), /video\/\*/);
-    await assert.rejects(assets.createUpload("a.mp4", { sizeBytes: 1, contentType: "video/mp4", video: { language: "yid" } }), /ISO 639-1/);
-    assert.equal(calls.length, 1);
+    await assert.rejects(
+      assets.createUpload("a.zip", { sizeBytes: 1, contentType: "application/zip", video: { transcript: true } }),
+      (err: InstanceType<typeof Run402UploadError>) => err instanceof Run402UploadError && err.status === 400 && err.details?.field === "video",
+    );
+    assert.equal(calls.length, 2);
   });
 
-  it("validates before any HTTP call", async () => {
+  it("refuses locally only the call's own shape: key, options, upload id and the video fields it translates", async () => {
     const calls = gateway(() => ({ status: 201, body: state() }));
     await assert.rejects(assets.createUpload("", { sizeBytes: 1, contentType: "a/b" }), Run402UploadError);
-    await assert.rejects(assets.createUpload("k", { sizeBytes: 0, contentType: "a/b" }), /sizeBytes/);
-    await assert.rejects(assets.createUpload("k", { sizeBytes: 1, contentType: "zip" }), /contentType/);
+    await assert.rejects(assets.createUpload("k", null as never), /options/);
+    await assert.rejects(assets.createUpload("k", { sizeBytes: 1, contentType: "video/mp4", video: null as never }), /video must be/);
+    await assert.rejects(assets.createUpload("k", { sizeBytes: 1, contentType: "video/mp4", video: { max_cost_usd_micros: 5 } as never }), /video has no field/);
     await assert.rejects(assets.getUpload("nope"), /uploadId/);
     assert.equal(calls.length, 0);
   });
 
-  it("validates every option locally, before any HTTP call", async () => {
-    const calls = gateway(() => ({ status: 201, body: state() }));
+  it("sends every option rule the gateway judges, and relays its refusal naming the field", async () => {
     const base = { sizeBytes: 1, contentType: "a/b" };
-    const bad: Array<[Record<string, unknown>, RegExp]> = [
-      [{ ttlSeconds: "x" }, /ttlSeconds/],
-      [{ ttlSeconds: Number.NaN }, /ttlSeconds/],
-      [{ onComplete: "uploads" }, /onComplete/],
-      [{ onComplete: { function: 5 } }, /onComplete/],
-      [{ onComplete: { function: "../x" } }, /onComplete/],
-      [{ immutable: "yes" }, /immutable/],
-      [{ owner: "" }, /owner/],
-      [{ owner: "x".repeat(257) }, /owner/],
-      [{ owner: 7 }, /owner/],
-      [{ metadata: "tags" }, /metadata/],
-      [{ metadata: [1] }, /metadata/],
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ sizeBytes: 0 }, "size_bytes"],
+      [{ contentType: "zip" }, "content_type"],
+      [{ visibility: "secret" }, "visibility"],
+      [{ exifPolicy: "drop" }, "exif_policy"],
+      [{ sha256: "abc" }, "sha256"],
+      [{ immutable: "yes" }, "immutable"],
+      [{ owner: "x".repeat(257) }, "owner"],
+      [{ onComplete: { function: "../x" } }, "on_complete.function"],
+      [{ metadata: "tags" }, "metadata"],
+      [{ ttlSeconds: "x" }, "ttl_seconds"],
     ];
-    for (const [extra, re] of bad) {
+    for (const [extra, field] of cases) {
+      const calls = gateway(() => ({ status: 400, body: { code: "VALIDATION_FAILED", message: `${field} is invalid`, details: { field } } }));
       await assert.rejects(
         assets.createUpload("k", { ...base, ...extra } as never),
         (err: InstanceType<typeof Run402UploadError>) => err instanceof Run402UploadError && err.status === 400
-          && err.code === "VALIDATION_FAILED" && re.test(err.message) && err.message.startsWith("assets.createUpload: "),
-        `refused ${JSON.stringify(extra)}`,
+          && err.code === "VALIDATION_FAILED" && err.details?.field === field,
+        `relayed ${JSON.stringify(extra)}`,
       );
+      assert.equal(calls.length, 1);
+      mock.restoreAll();
     }
-    await assert.rejects(assets.renewUpload(ID, { ttlSeconds: "x" as never }), /assets\.renewUpload: ttlSeconds/);
-    await assert.rejects(assets.renewUpload(ID, { partNumbers: [0] }), /assets\.renewUpload: partNumbers/);
-    assert.equal(calls.length, 0);
+    const calls = gateway(() => ({ status: 400, body: { code: "VALIDATION_FAILED", message: "part_numbers must be integers from 1 to 3", details: { field: "part_numbers" } } }));
+    await assert.rejects(
+      assets.renewUpload(ID, { partNumbers: [0] }),
+      (err: InstanceType<typeof Run402UploadError>) => err.details?.field === "part_numbers",
+    );
+    assert.deepEqual(calls[0]!.body, { part_numbers: [0] });
   });
 
   it("routes renew, read, complete and abort to their paths", async () => {

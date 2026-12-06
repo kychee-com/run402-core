@@ -250,6 +250,7 @@ export const events = {
     if (!res.ok) {
       const errBody = await readErrorBody(res);
       if (looksLikeMissingRoute(res.status, errBody)) {
+        // gateway-refusal — the host answered that it does not serve this route; relayed with its body
         throw new Run402EventsPlatformError(
           res.status,
           errBody,
@@ -257,6 +258,7 @@ export const events = {
           "EVENTS_UNSUPPORTED",
         );
       }
+      // gateway-refusal — the gateway's answer to the emit, relayed with its details and next_actions
       throw new Run402EventsPlatformError(
         res.status,
         errBody,

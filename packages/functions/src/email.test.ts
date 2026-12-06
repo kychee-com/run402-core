@@ -12,12 +12,34 @@ mock.module("./config.js", {
 });
 
 const { email, EmailConfigurationError, Run402EmailPlatformError } = await import("./email.js");
+const { Run402ApiError } = await import("./api-error.js");
 
 // email is a module-level singleton with an internal _mailboxId cache.
 // The first describe block must handle discovery + send (two fetch calls).
 // Subsequent blocks hit the cached mailbox ID (one fetch call each).
 
 describe("email.send — default mailbox discovery rejects unsafe implicit selection", () => {
+  it("relays a refused mailbox list as Run402ApiError", async () => {
+    mock.method(globalThis, "fetch", async () =>
+      new Response(
+        JSON.stringify({ code: "FORBIDDEN", message: "service key does not match", details: { field: "authorization" }, next_actions: [{ type: "authenticate" }] }),
+        { status: 403, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    await assert.rejects(
+      () => email.send({ to: "user@example.com", subject: "Hi", html: "<p>Hello</p>" }),
+      (err: unknown) => {
+        assert.ok(err instanceof Run402ApiError);
+        assert.equal(err.status, 403);
+        assert.equal(err.code, "FORBIDDEN");
+        assert.equal(err.details.field, "authorization");
+        assert.deepEqual(err.next_actions, [{ type: "authenticate" }]);
+        assert.match(err.message, /^Failed to discover mailbox \(403\)/);
+        return true;
+      },
+    );
+  });
+
   it("throws a typed ambiguity error when multiple send-ready mailboxes have no default", async () => {
     const calls: Array<{ url: string; opts: RequestInit }> = [];
     mock.method(globalThis, "fetch", async (url: string, opts: RequestInit) => {

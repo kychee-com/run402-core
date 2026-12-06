@@ -221,6 +221,7 @@ export const push = {
   async send(options: PushSendOptions): Promise<PushSendResult> {
     const projectId = config.PROJECT_ID;
     if (!projectId) {
+      // local-check: local_state — RUN402_PROJECT_ID, the env var the helper reads, is unset
       throw new Run402PushError(
         "PROJECT_ID_MISSING",
         "push.send: RUN402_PROJECT_ID is not set; this helper runs inside a deployed function (or set it for local runs)",
@@ -244,6 +245,7 @@ export const push = {
       },
       body: JSON.stringify(body),
     });
+    // gateway-refusal — the gateway's answer to the send, relayed as Run402PushError with its details and next_actions
     if (!res.ok) throw errorFromResponse(res.status, await readBody(res));
     return res.json() as Promise<PushSendResult>;
   },
