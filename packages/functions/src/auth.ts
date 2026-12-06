@@ -23,6 +23,7 @@ export type User = { id: string; role: string; email: string };
 
 /** @deprecated Use `auth.user()` or `auth.requireUser()` instead. */
 export function getUser(_req?: Request): never {
+  // local-check: argument — a removed bare export the call names; the helper teaches its successor
   throw new UnknownExportError({
     attemptedName: "getUser",
     canonicalName: "auth.user() / auth.requireUser()",
@@ -31,6 +32,7 @@ export function getUser(_req?: Request): never {
 
 /** @deprecated Use `(await auth.user())?.id` or `(await auth.requireUser()).id` instead. */
 export function getUserId(_req?: Request): never {
+  // local-check: argument — a removed bare export the call names; the helper teaches its successor
   throw new UnknownExportError({
     attemptedName: "getUserId",
     canonicalName: "(await auth.user())?.id",
@@ -39,6 +41,7 @@ export function getUserId(_req?: Request): never {
 
 /** @deprecated Use `auth.requireRole(role)` instead. */
 export function getRole(_req?: Request): never {
+  // local-check: argument — a removed bare export the call names; the helper teaches its successor
   throw new UnknownExportError({
     attemptedName: "getRole",
     canonicalName: "auth.requireRole(role)",

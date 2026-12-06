@@ -151,6 +151,7 @@ function b64urlEncode(input: string | Buffer): string {
 }
 
 function b64urlDecodeToBuffer(input: string): Buffer {
+  // local-check: local_state — the token the helper verifies is not base64url
   if (!/^[A-Za-z0-9_-]*$/.test(input)) throw new JsonWebTokenError("invalid token");
   const norm = input.replace(/-/g, "+").replace(/_/g, "/");
   const pad = norm.length % 4 === 0 ? "" : "=".repeat(4 - (norm.length % 4));
@@ -161,10 +162,12 @@ const DURATION_RE = /^(-?\d+(?:\.\d+)?)\s*(s|sec|secs|seconds?|m|min|mins|minute
 
 function parseDurationSeconds(input: string | number): number {
   if (typeof input === "number") {
+    // local-check: argument — expiresIn is the call's own option
     if (!Number.isFinite(input)) throw new TypeError(`Invalid expiresIn: ${input}`);
     return Math.floor(input);
   }
   const m = DURATION_RE.exec(input.trim());
+  // local-check: argument — expiresIn is the call's own option
   if (!m) throw new TypeError(`Invalid expiresIn duration: ${input}`);
   const n = parseFloat(m[1]);
   const unit = (m[2] ?? "s").toLowerCase();
@@ -182,6 +185,7 @@ function hmacForAlg(alg: SupportedAlgorithm): "sha256" | "sha512" {
   // Both call sites guard already; this makes the guard non-load-bearing.
   if (alg === "HS256") return "sha256";
   if (alg === "HS512") return "sha512";
+  // local-check: argument — the algorithm is the caller's own option
   throw new JsonWebTokenError(`${alg} is not an HMAC algorithm`);
 }
 
@@ -198,21 +202,26 @@ export function sign(
 ): string {
   const alg: SupportedAlgorithm = options?.algorithm ?? "HS256";
   if (alg !== "HS256" && alg !== "HS512" && alg !== "ES256") {
+    // local-check: argument — the algorithm is the caller's own option
     throw new JsonWebTokenError(`Unsupported algorithm: ${alg}`);
   }
   const isKeyObject = typeof secret === "object" && secret !== null && !Buffer.isBuffer(secret);
   if (alg === "ES256") {
     if (!isKeyObject) {
+      // local-check: argument — the key is the call's own argument
       throw new JsonWebTokenError("ES256 requires a private KeyObject");
     }
   } else if (isKeyObject) {
+    // local-check: argument — the key is the call's own argument
     throw new JsonWebTokenError(`${alg} requires raw key material, not a KeyObject`);
   }
   const isBuffer = Buffer.isBuffer(secret);
   if (!isKeyObject && ((!isBuffer && typeof secret !== "string") || secret.length === 0)) {
+    // local-check: argument — the key is the call's own argument
     throw new JsonWebTokenError("secretOrPrivateKey must be provided");
   }
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    // local-check: argument — the payload is the call's own argument
     throw new JsonWebTokenError("payload must be a plain object");
   }
 
@@ -223,6 +232,7 @@ export function sign(
   }
   if (options?.expiresIn !== undefined) {
     if (claims.exp !== undefined) {
+      // local-check: argument — the payload and options are the call's own and conflict
       throw new JsonWebTokenError(
         "Bad options.expiresIn option the payload already has an exp property",
       );
@@ -270,16 +280,20 @@ export function verifyWithKey<T = JwtPayload>(
   options?: VerifyOptions,
 ): { payload: T; kid?: string } {
   if (typeof token !== "string" || token.length === 0) {
+    // local-check: argument — the token is the call's own argument
     throw new JsonWebTokenError("jwt must be provided");
   }
   const keys: ReadonlyArray<VerificationKey> = typeof secretOrKeys === "string"
     ? (secretOrKeys.length === 0
+        // local-check: argument — the secret is the call's own argument
         ? (() => { throw new JsonWebTokenError("secret must be provided"); })()
         : [{ key: Buffer.from(secretOrKeys, "utf8"), alg: "HS256", legacy: true }])
     : secretOrKeys;
+  // local-check: argument — the secret is the call's own argument
   if (keys.length === 0) throw new JsonWebTokenError("secret must be provided");
 
   const parts = token.split(".");
+  // local-check: local_state — the token the helper verifies is malformed
   if (parts.length !== 3) throw new JsonWebTokenError("jwt malformed");
   const [headerB64, payloadB64, sigB64] = parts;
 
@@ -291,14 +305,17 @@ export function verifyWithKey<T = JwtPayload>(
       kid?: unknown;
     };
   } catch {
+    // local-check: local_state — the token the helper verifies has an unreadable header
     throw new JsonWebTokenError("invalid token");
   }
 
   const allowed = (options?.algorithms ?? ["HS256"]) as ReadonlyArray<string>;
   if (typeof header.alg !== "string" || !allowed.includes(header.alg)) {
+    // local-check: local_state — the token the helper verifies uses an algorithm it does not allow
     throw new JsonWebTokenError("invalid algorithm");
   }
   if (header.alg !== "HS256" && header.alg !== "HS512" && header.alg !== "ES256") {
+    // local-check: local_state — the token the helper verifies uses an algorithm it does not allow
     throw new JsonWebTokenError("invalid algorithm");
   }
   const alg = header.alg;
@@ -307,12 +324,14 @@ export function verifyWithKey<T = JwtPayload>(
   let candidates: ReadonlyArray<VerificationKey>;
   if (typeof header.kid === "string") {
     const named = keys.filter((k) => k.kid === header.kid);
+    // local-check: local_state — the token names a key the helper does not hold
     if (named.length === 0) throw new UnknownKeyIdError(header.kid);
     candidates = named;
   } else {
     // A bare string secret is inherently the legacy key; an explicit keyset
     // must mark exactly which key may verify kid-less tokens.
     candidates = keys.filter((k) => k.legacy === true);
+    // local-check: local_state — the token names no key and the helper holds no legacy key
     if (candidates.length === 0) throw new JsonWebTokenError("invalid key id");
   }
 
@@ -320,6 +339,7 @@ export function verifyWithKey<T = JwtPayload>(
   try {
     got = b64urlDecodeToBuffer(sigB64);
   } catch {
+    // local-check: local_state — the token the helper verifies has an unreadable signature
     throw new JsonWebTokenError("invalid signature");
   }
 
@@ -348,27 +368,33 @@ export function verifyWithKey<T = JwtPayload>(
       break;
     }
   }
+  // local-check: local_state — the token's signature matches no key the helper holds
   if (!matched) throw new JsonWebTokenError("invalid signature");
 
   let payload: JwtPayload;
   try {
     payload = JSON.parse(b64urlDecodeToBuffer(payloadB64).toString("utf8")) as JwtPayload;
   } catch {
+    // local-check: local_state — the token the helper verifies has an unreadable payload
     throw new JsonWebTokenError("invalid token");
   }
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    // local-check: local_state — the token the helper verifies has a payload that is not an object
     throw new JsonWebTokenError("invalid token");
   }
 
   const clockTolerance = options?.clockTolerance ?? 0;
   const now = Math.floor(Date.now() / 1000);
   if (typeof payload.exp === "number" && payload.exp + clockTolerance < now) {
+    // local-check: local_state — the token the helper verifies has expired
     throw new TokenExpiredError("jwt expired", new Date(payload.exp * 1000));
   }
   if (typeof payload.nbf === "number" && payload.nbf - clockTolerance > now) {
+    // local-check: local_state — the token the helper verifies is not active yet
     throw new NotBeforeError("jwt not active", new Date(payload.nbf * 1000));
   }
   if (options?.issuer !== undefined && payload.iss !== options.issuer) {
+    // local-check: local_state — the token the helper verifies names another issuer
     throw new JsonWebTokenError(`jwt issuer invalid. expected: ${options.issuer}`);
   }
   if (options?.audience !== undefined) {
@@ -379,6 +405,7 @@ export function verifyWithKey<T = JwtPayload>(
         ? [payload.aud]
         : [];
     if (!wantArr.some((w) => haveArr.includes(w))) {
+      // local-check: local_state — the token the helper verifies names another audience
       throw new JsonWebTokenError("jwt audience invalid");
     }
   }

@@ -11,6 +11,7 @@ process.env.RUN402_SERVICE_KEY ??= "test-service-key";
 
 import { auth, AuthRequiredError, FetchAbsoluteUrlError, FreshnessRequiredError, InsufficientRoleError, RoleGateNotConfiguredError, MembershipGateNotWiredError, UnknownExportError, InvalidCredentialsError, TenantSubjectInvalidError, RenamedExportError, MINT_DIRECTIVE_HEADER } from "./index.js";
 import { runWithContext, type ActorContext } from "../runtime-context.js";
+import { Run402ApiError } from "../api-error.js";
 import { _setProjectJwtKeysForTest } from "../lib/project-jwt-keys.js";
 
 // A symmetric key standing in for the fetched keyset. `kid` matters: the
@@ -767,25 +768,21 @@ describe("auth.sessions.createResponseFromTenantAssertion (Section 5, D6)", () =
     assert.deepEqual(directive.advanced.amr, ["tenant_sso", "mfa"]);
   });
 
-  it("rejects a bare-email subject (email used as id) with TenantSubjectInvalidError", async () => {
-    await assert.rejects(
-      () =>
-        inContext({}, () =>
-          auth.sessions.createResponseFromTenantAssertion({
-            tenant: "kychon",
-            user: { id: "u42@example.com", email: "u42@example.com", emailVerified: true },
-            method: "password",
-          }),
-        ),
-      (err: unknown) => {
-        assert.ok(err instanceof TenantSubjectInvalidError);
-        assert.equal(
-          (err as TenantSubjectInvalidError).code,
-          "R402_AUTH_TENANT_SUBJECT_INVALID",
-        );
-        return true;
-      },
+  it("leaves a bare-email subject (email used as id) to the gateway, which refuses it", async () => {
+    // The gateway judges the subject when it materializes the directive
+    // (400 R402_AUTH_TENANT_SUBJECT_INVALID); the helper carries it as given.
+    const res = await inContext({}, () =>
+      auth.sessions.createResponseFromTenantAssertion({
+        tenant: "kychon",
+        user: { id: "u42@example.com", email: "u42@example.com", emailVerified: true },
+        method: "password",
+      }),
     );
+    const directive = JSON.parse(
+      Buffer.from(res.headers.get(MINT_DIRECTIVE_HEADER)!, "base64url").toString("utf8"),
+    ) as { user: { id: string; email: string } };
+    assert.equal(directive.user.id, "u42@example.com");
+    assert.equal(directive.user.email, "u42@example.com");
   });
 
   it("rejects a missing user.id", async () => {
@@ -1097,6 +1094,36 @@ describe("auth.account advanced tier (§4.4 / §7.7)", () => {
           ),
         ),
       (err: unknown) => err instanceof FreshnessRequiredError,
+    );
+  });
+
+  it("a refused account call throws Run402ApiError carrying the gateway's envelope", async () => {
+    await assert.rejects(
+      () =>
+        inContext({}, () =>
+          withMockFetch(
+            () =>
+              new Response(
+                JSON.stringify({
+                  code: "VALIDATION_FAILED",
+                  message: "new_password is too short",
+                  details: { field: "new_password", min_length: 8 },
+                  next_actions: [{ action: "retry" }],
+                }),
+                { status: 400, headers: { "content-type": "application/json" } },
+              ),
+            () => auth.account.setPassword("x"),
+          ),
+        ),
+      (err: unknown) => {
+        assert.ok(err instanceof Run402ApiError);
+        assert.equal(err.status, 400);
+        assert.equal(err.code, "VALIDATION_FAILED");
+        assert.equal(err.details.field, "new_password");
+        assert.deepEqual(err.next_actions, [{ action: "retry" }]);
+        assert.match(err.message, /^auth request to \/auth\/v1\/account\/password failed \(400\): /);
+        return true;
+      },
     );
   });
 

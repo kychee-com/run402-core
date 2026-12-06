@@ -143,11 +143,13 @@ function loadKeyMapFromEnv(): Map<string, Buffer> {
     try {
       parsed = JSON.parse(mapJson);
     } catch (err) {
+      // local-check: local_state — the signing-key env var the helper reads is not JSON
       throw new Error(
         `ACTOR_CONTEXT_SIGNING_KEY_MAP_JSON is not valid JSON: ${(err as Error).message}`,
       );
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      // local-check: local_state — the signing-key env var the helper reads is not an object
       throw new Error("ACTOR_CONTEXT_SIGNING_KEY_MAP_JSON must be an object {kid: base64}");
     }
     for (const [kid, b64] of Object.entries(parsed as Record<string, unknown>)) {
@@ -257,6 +259,7 @@ export function _setActorContextKeyMapForTest(
   for (const [kid, value] of Object.entries(map)) {
     const buf = Buffer.isBuffer(value) ? value : Buffer.from(value, "base64");
     if (buf.length < KEY_MIN_BYTES) {
+      // local-check: argument — a key the caller installs is shorter than the helper verifies with
       throw new Error(`Actor-context key for kid "${kid}" is too short`);
     }
     m.set(kid, buf);

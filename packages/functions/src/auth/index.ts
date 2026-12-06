@@ -74,6 +74,7 @@ import {
   type ActorContext,
 } from "../runtime-context.js";
 import { config } from "../config.js";
+import { apiErrorFromResponse } from "../api-error.js";
 import jwt from "../lib/jwt.js";
 import {
   AuthRequiredError,
@@ -248,6 +249,7 @@ function actorFromAuthorizationHeader(
 async function requireUser(): Promise<Actor> {
   const actor = await user();
   if (actor === null) {
+    // local-check: local_state — no signed-in actor on the request being served
     throw new AuthRequiredError({ returnTo: currentReturnTo() });
   }
   return actor;
@@ -274,6 +276,7 @@ async function resolveRoleFromTable(
 ): Promise<{ user: Actor | null; role: string | null }> {
   for (const field of ["table", "idColumn", "roleColumn"] as const) {
     if (!ROLE_SOURCE_IDENT.test(source[field])) {
+      // local-check: sdk_normalization — the helper builds the role read's query from these names; a non-identifier would change its meaning
       throw new Error(
         `auth role source: ${field} must be an unquoted SQL identifier (${ROLE_SOURCE_IDENT.source})`,
       );
@@ -301,11 +304,13 @@ async function requireRole<const R extends string>(
     // cookie envelope, read their role from the tenant table directly.
     const resolved = await resolveRoleFromTable(opts.from);
     if (resolved.user === null) {
+      // local-check: local_state — no signed-in actor on the request being served
       throw new AuthRequiredError({ returnTo: currentReturnTo() });
     }
     if (resolved.role === role) {
       return { user: resolved.user, role };
     }
+    // local-check: local_state — the role read for this request's actor is not the one required
     throw new InsufficientRoleError(role);
   }
   const actor = await requireUser();
@@ -324,12 +329,14 @@ async function requireRole<const R extends string>(
     // definitively had NO `requireRole` gate (or only an auth-only gate). That
     // is a deploy-spec misconfiguration, not an authorization denial against an
     // innocent caller, so it surfaces as a distinct server-class error.
+    // local-check: local_state — the request carries no gate-resolved role header
     throw new RoleGateNotConfiguredError(role);
   }
   if (headerRole === role) {
     return { user: actor, role };
   }
   // A role WAS resolved but it is not the required one: a genuine 403 denial.
+  // local-check: local_state — the request's gate-resolved role is not the one required
   throw new InsufficientRoleError(role);
 }
 
@@ -369,6 +376,7 @@ async function requireMembership<const M extends string>(
   // evaluated a membership the caller lacks. Forward-only API surface (see
   // the `@deprecated` tag on the namespace).
   await requireUser();
+  // local-check: local_state — the membership gate has no producer, so the request never carries one
   throw new MembershipGateNotWiredError(membership);
 }
 
@@ -394,6 +402,7 @@ async function requireFresh(opts: RequireFreshOptions): Promise<void> {
       return typeof ts === "number" && nowSec - ts <= maxAgeSec;
     });
     if (!ok) {
+      // local-check: local_state — the request's actor has no recent proof of the named methods
       throw new FreshnessRequiredError({
         maxAge: opts.maxAge,
         amr: opts.amr,
@@ -403,6 +412,7 @@ async function requireFresh(opts: RequireFreshOptions): Promise<void> {
     return;
   }
   if (nowSec - actor.authTime <= maxAgeSec) return;
+  // local-check: local_state — the request's actor authenticated longer ago than maxAge
   throw new FreshnessRequiredError({
     maxAge: opts.maxAge,
     amr: [],
@@ -447,6 +457,7 @@ async function authFetch(
   const origin = `https://${ctx.host}`;
   const result = validateAuthFetchInput(input, { requestOrigin: origin });
   if (!result.ok) {
+    // local-check: protects_local — keeps the request's actor context from leaving its own origin
     throw new FetchAbsoluteUrlError({
       attempted: typeof input === "string" ? input : (input instanceof URL ? input.toString() : input.url),
       reason: result.reason,
@@ -485,6 +496,7 @@ function csrfToken(): string {
     // the form submit with no token at all; instead throw so the page
     // author knows the helper should be inside `<SignedIn>`-style
     // conditional rendering.
+    // local-check: local_state — no signed-in actor on the request being served
     throw new AuthRequiredError();
   }
   // The token derivation is HMAC(session_secret, "csrf") truncated to
@@ -529,15 +541,18 @@ async function createResponseFromIdentity(
   // assertion below): the gateway verifies the id_token, resolves the user,
   // and mints the host-bound cookie when it sees this directive.
   if (opts?.provider !== "oidc") {
+    // local-check: argument — the directive the helper builds carries only an oidc provider
     throw new SessionBridgeUnverifiedError({
       reason: 'only provider "oidc" is supported: an id_token from a Run402 app',
     });
   }
   const token = opts.proof?.kind === "oidc_jwt" && typeof opts.proof.token === "string" ? opts.proof.token : "";
   if (!token) {
+    // local-check: argument — the id_token proof is the call's own required argument
     throw new SessionBridgeUnverifiedError({ reason: 'proof must be { kind: "oidc_jwt", token: <id_token> }' });
   }
   if (opts.returnTo !== undefined && (typeof opts.returnTo !== "string" || !opts.returnTo.startsWith("/") || opts.returnTo.startsWith("//"))) {
+    // local-check: argument — gateway does not refuse this yet
     throw new SessionBridgeUnverifiedError({ reason: "returnTo must be a same-origin path starting with /" });
   }
   const directive = {
@@ -593,30 +608,30 @@ async function createResponseFromTenantAssertion(
   // Must run inside a real routed invocation (not module scope / prerender).
   requireActiveContext("auth.sessions.createResponseFromTenantAssertion");
 
-  // Fast SDK-side validation with the teaching fix. The gateway re-validates
-  // and additionally enforces `(project_id, issuer, user.id)` uniqueness.
+  // The call's own required arguments. The gateway judges the subject (a
+  // bare email as the id) and enforces `(project_id, issuer, user.id)` uniqueness.
   const tenant = typeof opts?.tenant === "string" ? opts.tenant.trim() : "";
   if (!tenant) {
+    // local-check: argument — tenant is the call's own required argument
     throw new TenantSubjectInvalidError({ reason: "missing `tenant`" });
   }
   const user = opts?.user;
   if (!user || typeof user !== "object") {
+    // local-check: argument — user is the call's own required argument
     throw new TenantSubjectInvalidError({ reason: "missing `user`" });
   }
   const id = typeof user.id === "string" ? user.id.trim() : "";
   if (!id) {
+    // local-check: argument — user.id is the call's own required argument
     throw new TenantSubjectInvalidError({
       reason: "`user.id` is required (a stable primary key, not a bare email)",
     });
   }
   const email = typeof user.email === "string" ? user.email.trim() : "";
-  // The classic mistake: passing the email AS the id. A stable id is required.
-  if (id.includes("@") && id === email) {
-    throw new TenantSubjectInvalidError({
-      reason: "`user.id` must be a stable primary key, not the email",
-    });
-  }
+  // A bare email used as the id is the gateway's rule: it answers 400
+  // R402_AUTH_TENANT_SUBJECT_INVALID when it materializes the directive.
   if (opts.method !== "password" && opts.method !== "sso") {
+    // local-check: argument — gateway does not refuse this yet
     throw new TenantSubjectInvalidError({
       reason: '`method` must be "password" or "sso"',
     });
@@ -678,6 +693,7 @@ async function endResponse(): Promise<Response> {
  *  an OAuth identity to the already-signed-in account). Throws
  *  `R402_AUTH_RENAMED_EXPORT` teaching the move. */
 async function linkIdentity(_opts: IdentityLinkOptions): Promise<void> {
+  // local-check: argument — a renamed export the call names; the helper teaches its successor
   throw new RenamedExportError({
     oldName: "auth.identities.link",
     newName: "auth.account.identities.startLink",
@@ -745,6 +761,7 @@ async function getSecurity(): Promise<AccountSecurity | null> {
 /** Throwing variant of `getSecurity()` (§4.3). */
 async function requireSecurity(): Promise<AccountSecurity> {
   const security = await getSecurity();
+  // local-check: local_state — no signed-in actor or forwarded actor token on the request being served
   if (!security) throw new AuthRequiredError();
   return security;
 }
@@ -783,8 +800,10 @@ async function accountAdvancedFetch(
 ): Promise<unknown> {
   const ctx = getCurrentContext();
   const actor = ctx ? await user() : null;
+  // local-check: local_state — no signed-in actor on the request being served
   if (!ctx || !actor) throw new AuthRequiredError();
   const token = advancedActorToken();
+  // local-check: local_state — the request forwarded no actor token
   if (!token) throw new AuthRequiredError();
   // Gateway directly (config.API_BASE), NOT the tenant subdomain (ctx.host) —
   // the /auth/v1/account/* routes live on the gateway and a Lambda-to-subdomain
@@ -803,12 +822,15 @@ async function accountAdvancedFetch(
   if (res.status === 401) {
     const data = (await res.json().catch(() => null)) as { code?: string } | null;
     if (data?.code === "R402_AUTH_FRESHNESS_REQUIRED") {
+      // gateway-refusal — the gateway answered 401 R402_AUTH_FRESHNESS_REQUIRED
       throw new FreshnessRequiredError({ maxAge: "5m", amr: [] });
     }
+    // gateway-refusal — the gateway answered 401 for the forwarded actor token
     throw new AuthRequiredError();
   }
   if (!res.ok) {
-    throw new Error(`auth request to ${path} failed: ${res.status}`);
+    // gateway-refusal — the gateway refused the account call
+    throw await apiErrorFromResponse(res, `auth request to ${path} failed`);
   }
   return (await res.json().catch(() => ({}))) as unknown;
 }
@@ -849,6 +871,7 @@ const accountPasskeys = {
    *  server-side. Use `<AccountSecurity sections={["passkeys"]}/>` or the
    *  hosted `/auth/passkeys/register` flow. */
   add: (): never => {
+    // local-check: local_state — the helper runs server-side; passkey registration needs a browser
     throw new Error(
       "auth.account.passkeys.add() can't run server-side: passkey registration is a browser WebAuthn ceremony. Use <AccountSecurity sections={[\"passkeys\"]}/> or the hosted /auth/passkeys/register flow.",
     );
@@ -872,14 +895,17 @@ const accountIdentities = {
     redirectUrl: string;
     mode?: "redirect" | "popup";
   }): Promise<{ authorizationUrl: string; expiresIn: number }> => {
+    // local-check: argument — provider is the call's own required argument
     if (!opts?.provider) throw new Error("auth.account.identities.startLink: provider is required");
     if (!opts?.redirectUrl)
+      // local-check: argument — redirectUrl is the call's own required argument
       throw new Error("auth.account.identities.startLink: redirectUrl is required");
     const out = (await accountAdvancedFetch(`/auth/v1/oauth/${opts.provider}/start`, {
       method: "POST",
       body: { intent: "link", redirect_url: opts.redirectUrl, mode: opts.mode ?? "redirect" },
     })) as { authorization_url?: string; expires_in?: number };
     if (!out.authorization_url) {
+      // local-check: sdk_normalization — the gateway's answer lacks the authorization_url the helper returns
       throw new Error("auth.account.identities.startLink: gateway returned no authorization_url");
     }
     return {
@@ -931,6 +957,7 @@ async function listGrants(): Promise<AuthGrant[]> {
  *  not a live grant of this user. */
 async function revokeGrant(id: string): Promise<{ revoked: boolean }> {
   if (typeof id !== "string" || id.length === 0) {
+    // local-check: argument — the grant id is the call's own required argument
     throw new Error("auth.grants.revoke: a grant id from auth.grants.list() is required");
   }
   const out = (await accountAdvancedFetch("/auth/v1/account/grants/revoke", {
@@ -953,6 +980,7 @@ const grants: AuthNamespace["grants"] = new Proxy(
   {
     get(target, prop, receiver) {
       if (typeof prop === "string" && !(prop in target)) {
+        // local-check: argument — a name auth.grants does not export; the helper teaches the real one
         throw new UnknownExportError({
           attemptedName: `auth.grants.${prop}`,
           canonicalName: GRANTS_HALLUCINATED_NAMES[prop] ?? "auth.grants.list() / auth.grants.revoke(id)",
@@ -990,6 +1018,7 @@ const baseAccount = {
 const account: AuthNamespace["account"] = new Proxy(baseAccount, {
   get(target, prop, receiver) {
     if (typeof prop === "string" && !(prop in target)) {
+      // local-check: argument — a name auth.account does not export; the helper teaches the real one
       throw new UnknownExportError({
         attemptedName: `auth.account.${prop}`,
         canonicalName:
@@ -1146,6 +1175,7 @@ const baseSessions = {
 const sessions: AuthNamespace["sessions"] = new Proxy(baseSessions, {
   get(target, prop, receiver) {
     if (typeof prop === "string" && !(prop in target)) {
+      // local-check: argument — a name auth.sessions does not export; the helper teaches the real one
       throw new UnknownExportError({
         attemptedName: `auth.sessions.${prop}`,
         canonicalName:
@@ -1185,11 +1215,13 @@ export const auth: AuthNamespace = new Proxy(baseAuth, {
     if (typeof prop === "string" && !(prop in target)) {
       const replacement = HALLUCINATED_NAMES[prop];
       if (replacement) {
+        // local-check: argument — a name auth does not export; the helper teaches the real one
         throw new UnknownExportError({
           attemptedName: `auth.${prop}`,
           canonicalName: replacement,
         });
       }
+      // local-check: argument — a name auth does not export; the helper teaches the real one
       throw new UnknownExportError({
         attemptedName: `auth.${prop}`,
         canonicalName: "auth.user / auth.requireUser / auth.requireRole / auth.requireMembership",
@@ -1211,21 +1243,25 @@ export const auth: AuthNamespace = new Proxy(baseAuth, {
 
 /** @deprecated Use `auth.user()` or `auth.requireUser()`. */
 export function getSession(): never {
+  // local-check: argument — a removed bare export the call names; the helper teaches its successor
   throw new UnknownExportError({ attemptedName: "getSession", canonicalName: "auth.user()" });
 }
 
 /** @deprecated Use `auth.user()`. */
 export function currentUser(): never {
+  // local-check: argument — a removed bare export the call names; the helper teaches its successor
   throw new UnknownExportError({ attemptedName: "currentUser", canonicalName: "auth.user()" });
 }
 
 /** @deprecated Use `auth.user()`. */
 export function getCurrentUser(): never {
+  // local-check: argument — a removed bare export the call names; the helper teaches its successor
   throw new UnknownExportError({ attemptedName: "getCurrentUser", canonicalName: "auth.user()" });
 }
 
 /** @deprecated Use `auth.user()`. */
 export function getServerSession(): never {
+  // local-check: argument — a removed bare export the call names; the helper teaches its successor
   throw new UnknownExportError({
     attemptedName: "getServerSession",
     canonicalName: "auth.user()",
