@@ -8,7 +8,7 @@
   - `assets.list`: `sort` and `filter` keys and values (`INVALID_SORT`, `INVALID_FILTER_KEY`, `INVALID_FILTER_VALUE`);
   - `cache.invalidatePrefix`: the prefix's leading `/`;
   - `ai.generateImage`: `aspect` and a blank prompt;
-  - `assets.createUpload` / `renewUpload`: the option checks (`sizeBytes`, `contentType`, `visibility`, `exifPolicy`, `sha256`, `immutable`, `owner`, `metadata`, `onComplete`), the `video` checks, `ttlSeconds` and `partNumbers` (`Run402UploadError`);
+  - `assets.createUpload` / `renewUpload`: the option checks (`sizeBytes`, `contentType`, `visibility`, `exifPolicy`, `sha256`, `immutable`, `owner`, `metadata`, `onComplete`), the `video` checks and `partNumbers` (`Run402UploadError`); a `ttlSeconds` outside 60 to 21600 is no longer refused by the helper and the gateway clamps it into that range;
   - `sqlBatch`: the 1 to 100 statement count and `transaction` (`R402DbError`);
   - function runs: `runAt` with a delay, an expiry not after the run time, and a negative delay (`Run402FunctionRunPlatformError`);
   - `repos.open(name).createToken`: `access` and `ttlSeconds` (`R402AppRepoError`);
