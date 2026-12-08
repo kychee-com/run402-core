@@ -37,6 +37,8 @@ function inContext<T>(opts: {
   actor?: ActorContext | null;
   headers?: Record<string, string | string[] | undefined>;
   url?: string;
+  releaseId?: string;
+  host?: string;
   method?: string;
   invocationKind?: "routed_http" | "direct" | "scheduled" | "function_run";
   /** Opt out of the auto-attached gateway actor token (see below). */
@@ -78,10 +80,10 @@ function inContext<T>(opts: {
     {
       requestId: "trc_test",
       projectId: "p_test",
-      releaseId: "r_test",
+      releaseId: opts.releaseId ?? "r_test",
       locale: null,
       defaultLocale: null,
-      host: "kychon.run402.app",
+      host: opts.host ?? "kychon.run402.app",
       request: {
         method: opts.method ?? "GET",
         url: opts.url ?? "/some/path",
@@ -912,6 +914,19 @@ describe("auth.account.getSecurity / requireSecurity (Section 4.3)", () => {
     assert.match(seenUrl, /\/auth\/v1\/account\/security\?app_origin=/);
     assert.ok(seenHeaders.apikey, "expected apikey header");
     assert.match(seenHeaders.authorization, /^Bearer /);
+  });
+
+  it("reads verified identities in a local dev session without claiming a passkey origin", async () => {
+    let seenUrl = "";
+    const result = await inContext({ releaseId: "dev", host: "127.0.0.1:4321" }, () =>
+      withMockFetch((url) => {
+        seenUrl = url;
+        return Response.json({ ...projection, current_rp_id: null, has_run402_passkey_for_current_rp: null });
+      }, () => auth.account.getSecurity()),
+    );
+    assert.match(seenUrl, /\/auth\/v1\/account\/security$/);
+    assert.deepEqual(result?.run402_identities, projection.run402_identities);
+    assert.equal(result?.current_rp_id, null);
   });
 
   it("returns null when anonymous (no actor)", async () => {

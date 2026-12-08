@@ -738,12 +738,13 @@ async function getSecurity(): Promise<AccountSecurity | null> {
   // Fetch the gateway (config.API_BASE = RUN402_API_BASE) directly — NOT the
   // public tenant subdomain (ctx.host). The /auth/v1/account/* routes live on
   // the gateway; a Lambda-to-subdomain round-trip via CloudFront does not reach
-  // them. `app_origin` still carries the tenant host for rpId validation.
-  const appOrigin = `https://${ctx.host}`;
+  // them. A local dev session has no deployed passkey origin. The gateway
+  // still returns the actor's verified identities without an RP-specific count.
+  const originQuery = ctx.releaseId === "dev" ? "" : `?app_origin=${encodeURIComponent(`https://${ctx.host}`)}`;
   let res: Response;
   try {
     res = await fetch(
-      `${config.API_BASE}/auth/v1/account/security?app_origin=${encodeURIComponent(appOrigin)}`,
+      `${config.API_BASE}/auth/v1/account/security${originQuery}`,
       {
         headers: {
           apikey: config.ANON_KEY ?? "",
