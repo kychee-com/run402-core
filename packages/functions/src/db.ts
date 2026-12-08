@@ -473,15 +473,13 @@ async function requestSql<T = AdminSqlResult>(
       ...init.headers,
       Authorization: `Bearer ${serviceKey}`,
       "Content-Type": init.contentType,
-      // The gateway holds a write through a deploy's write pause for at most
-      // `Prefer: wait`, so the hold ends inside the budget too.
-      Prefer: `wait=${Math.floor(connectionWaitMs / 1000)}`,
       [CONNECTION_WAIT_HEADER]: String(connectionWaitMs),
     },
     body: init.body,
   });
-  // Both SQL clients wait out a retryable refusal (a deploy's write pause,
-  // 503 PROJECT_WRITES_PAUSED) within the budget, then surface the refusal.
+  // Both SQL clients wait out a retryable refusal (503 PROJECT_DATABASE_BUSY:
+  // no database connection in time) within the budget, then surface it. A
+  // snapshot or a deploy never pauses a SQL call.
   const sent = await sendWaitingOutRetryable(send);
   if (!sent.ok) throw sent.error;
   const res = sent.response;
@@ -867,8 +865,8 @@ interface AdminDbClient {
 
 /**
  * How long one `adminDb().sql()` call may take, attempts and waits together,
- * while it waits out a retryable refusal (a deploy's write pause answers
- * `503 PROJECT_WRITES_PAUSED`): under the prototype tier's
+ * while it waits out a retryable refusal (`503 PROJECT_DATABASE_BUSY`, no
+ * database connection in time): under the prototype tier's
  * 10-second default function timeout, so a function never dies waiting
  * (project-sql-endpoint "First-party SQL clients wait out a retryable refusal").
  */

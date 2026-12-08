@@ -144,7 +144,7 @@ Returns `SqlBatchResult` (exported type): `{ status: "ok" | "partial", schema, t
 
 A batch holds one of the project's few database connections for as long as it runs, so on Run402 Cloud **the whole batch gets the time one statement gets** (300 s on `adminDb()`, 15 s on `db()`), counted from its first statement. Past it, `"all"` throws `remote_code: "SQL_BATCH_TIME_LIMIT"` with nothing committed, and `"each"` keeps what committed and marks the statement that met the limit and every later one `code: "SQL_BATCH_TIME_LIMIT"`. Keep a slow statement out of a batch of quick ones. A batch whose function has gone (it hit its own timeout) starts no further statement.
 
-The statement count and `transaction` are the gateway's to judge: a batch that is not 1 to 100 statements, or a `transaction` other than `"all"` / `"each"`, throws `R402DbError` with `status: 400` and `details.field` (`statements` or `transaction`). A retryable refusal (`PROJECT_DATABASE_BUSY`, `PROJECT_WRITES_PAUSED`) is waited out inside the same 8-second budget as `sql()`.
+The statement count and `transaction` are the gateway's to judge: a batch that is not 1 to 100 statements, or a `transaction` other than `"all"` / `"each"`, throws `R402DbError` with `status: 400` and `details.field` (`statements` or `transaction`). A retryable refusal (`PROJECT_DATABASE_BUSY`) is waited out inside the same 8-second budget as `sql()`.
 
 ### `adminDb().sql(query, params?)` — raw SQL, always BYPASSRLS
 

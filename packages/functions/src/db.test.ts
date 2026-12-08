@@ -1120,17 +1120,12 @@ describe("db({ group }) — the current group on from() (Run402-Group)", () => {
 });
 
 // project-sql-endpoint "First-party SQL clients wait out a retryable refusal".
-describe("adminDb().sql() — waits out a retryable refusal (a deploy's write pause)", () => {
-  const paused = (retryAfter = "1") =>
-    new Response(
-      JSON.stringify({ code: "PROJECT_WRITES_PAUSED", retryable: true, safe_to_retry: true, mutation_state: "none", details: { holder_kind: "snapshot" } }),
-      { status: 503, headers: { "Retry-After": retryAfter, "Content-Type": "application/json" } },
-    );
+describe("adminDb().sql() — waits out a retryable refusal", () => {
   const ok = () => new Response(JSON.stringify({ status: "ok", rows: [{ id: 1 }], row_count: 1 }), { status: 200 });
-  const busy = () =>
+  const busy = (retryAfter = "1") =>
     new Response(
       JSON.stringify({ code: "PROJECT_DATABASE_BUSY", retryable: true, safe_to_retry: true, mutation_state: "none", details: { retry_after_seconds: 1 } }),
-      { status: 503, headers: { "Retry-After": "1", "Content-Type": "application/json" } },
+      { status: 503, headers: { "Retry-After": retryAfter, "Content-Type": "application/json" } },
     );
   // The gateway's side of Run402-Connection-Wait-Ms: it waits for a connection
   // at most what the header says (and never past its 5-second ceiling).
@@ -1156,7 +1151,7 @@ describe("adminDb().sql() — waits out a retryable refusal (a deploy's write pa
   });
 
   it("repeats after Retry-After and returns the answer once the pause lifts", async () => {
-    const answers = [paused(), paused(), ok()];
+    const answers = [busy(), busy(), ok()];
     let calls = 0;
     mock.method(globalThis, "fetch", async () => answers[calls++]!);
     const result = await drive(adminDb().sql("INSERT INTO pages (slug) VALUES ('x') RETURNING id"));
@@ -1178,11 +1173,11 @@ describe("adminDb().sql() — waits out a retryable refusal (a deploy's write pa
     assert.equal(err.attempts, undefined);
   });
 
-  it("a pause past the 8-second budget throws the last refusal with attempts and waited_ms", async () => {
+  it("a refusal that lasts past the 8-second budget is thrown with attempts and waited_ms", async () => {
     let calls = 0;
     mock.method(globalThis, "fetch", async () => {
       calls++;
-      return paused();
+      return busy();
     });
     const startedAt = Date.now();
     const err = (await catchThrown(() => drive(adminDb().sql("INSERT INTO t VALUES (1)")))) as InstanceType<typeof R402DbError>;
@@ -1190,7 +1185,7 @@ describe("adminDb().sql() — waits out a retryable refusal (a deploy's write pa
     mock.timers.reset();
     assert.ok(err instanceof R402DbError);
     assert.equal(err.status, 503);
-    assert.equal(err.remote_code, "PROJECT_WRITES_PAUSED");
+    assert.equal(err.remote_code, "PROJECT_DATABASE_BUSY");
     assert.ok(calls > 1);
     assert.equal(err.attempts, calls);
     assert.ok(typeof err.waited_ms === "number" && err.waited_ms > 0);
@@ -1202,13 +1197,13 @@ describe("adminDb().sql() — waits out a retryable refusal (a deploy's write pa
     mock.method(globalThis, "fetch", async () => {
       calls++;
       await new Promise((r) => setTimeout(r, 3_000));
-      return paused();
+      return busy();
     });
     const startedAt = Date.now();
     const err = (await catchThrown(() => drive(adminDb().sql("INSERT INTO t VALUES (1)")))) as InstanceType<typeof R402DbError>;
     const elapsed = Date.now() - startedAt;
     mock.timers.reset();
-    assert.equal(err.remote_code, "PROJECT_WRITES_PAUSED");
+    assert.equal(err.remote_code, "PROJECT_DATABASE_BUSY");
     assert.equal(calls, 2, "a third 3-second attempt would end past the budget");
     assert.equal(err.attempts, 2);
     assert.ok(elapsed <= 8_000, `the call ended within the budget (${elapsed} ms)`);
@@ -1218,23 +1213,23 @@ describe("adminDb().sql() — waits out a retryable refusal (a deploy's write pa
     let calls = 0;
     mock.method(globalThis, "fetch", async () => {
       calls++;
-      return paused("30");
+      return busy("30");
     });
     const err = (await catchThrown(() => drive(adminDb().sql("INSERT INTO t VALUES (1)")))) as InstanceType<typeof R402DbError>;
     mock.timers.reset();
     assert.equal(calls, 1);
-    assert.equal(err.remote_code, "PROJECT_WRITES_PAUSED");
+    assert.equal(err.remote_code, "PROJECT_DATABASE_BUSY");
     assert.equal(err.attempts, 1, "the refusal the budget ended says so, even on the first attempt");
     assert.equal(err.waited_ms, 0);
   });
 
   it("every attempt bounds the gateway's connection wait to the budget left, so busy answers end the call by 8 seconds", async () => {
     const sent: number[] = [];
-    const prefer: string[] = [];
+    const prefer: Array<string | undefined> = [];
     mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
       const wait = connectionWait(init);
       sent.push(Number((init!.headers as Record<string, string>)["Run402-Connection-Wait-Ms"]));
-      prefer.push((init!.headers as Record<string, string>)["Prefer"]!);
+      prefer.push((init!.headers as Record<string, string>)["Prefer"]);
       await new Promise((r) => setTimeout(r, wait));
       return busy();
     });
@@ -1245,8 +1240,7 @@ describe("adminDb().sql() — waits out a retryable refusal (a deploy's write pa
     assert.equal(err.remote_code, "PROJECT_DATABASE_BUSY");
     assert.ok(elapsed <= 8_000, `the call ended within the budget (${elapsed} ms)`);
     assert.equal(sent[0], 7_000, "the first attempt offers the budget less the statement allowance");
-    assert.equal(prefer[0], "wait=7", "the gateway's hold of a write through a pause ends inside the budget too");
-    assert.ok(prefer.every((v, i) => Number(v.slice(5)) === Math.floor(sent[i]! / 1000)), `Prefer follows the budget: ${prefer.join(", ")}`);
+    assert.ok(prefer.every((v) => v === undefined), "no Prefer: wait; a capture pauses no SQL call");
     assert.ok(sent.length >= 2 && sent.every((v, i) => i === 0 || v < sent[i - 1]!), `each attempt offers less: ${sent.join(", ")}`);
     assert.equal(err.attempts, sent.length);
   });
@@ -1303,7 +1297,8 @@ describe("sqlBatch() — several statements in one request", () => {
     assert.equal(headers().Authorization, "Bearer sk_test");
     assert.equal(headers()["Content-Type"], "application/json");
     assert.match(headers()["Run402-Client"]!, /^surface="function"/);
-    assert.ok(headers()["Run402-Connection-Wait-Ms"] !== undefined && headers().Prefer !== undefined, "the same wait headers as sql()");
+    assert.ok(headers()["Run402-Connection-Wait-Ms"] !== undefined, "the same connection wait as sql()");
+    assert.equal(headers().Prefer, undefined);
     assert.deepEqual(body(), { statements: two, transaction: "all" });
     assert.deepEqual(result, envelope);
   });
