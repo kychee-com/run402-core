@@ -934,6 +934,15 @@ try {
 }
 ```
 
+`details.field` names what the helper sent on the wire, not always the option you wrote. A body field keeps its name (`ttl_seconds`, `variant`). `assets.put` sends its options as request headers and `assets.list` sends its options as query parameters, so their refusals name the header or the parameter:
+
+| Call | Option | `details.field` | `code` |
+| --- | --- | --- | --- |
+| `assets.put` | `metadata` | `x-run402-asset-metadata` | `INVALID_ASSET_METADATA` |
+| `assets.put` | `exifPolicy` | `x-run402-asset-exif-policy` | `INVALID_EXIF_POLICY` |
+| `assets.list` | `sort` | `sort` | `INVALID_SORT` |
+| `assets.list` | `filter.<key>` (e.g. `filter.min_width`) | `filter_<key>` (`filter_min_width`) | `INVALID_FILTER_KEY`, `INVALID_FILTER_VALUE` |
+
 The namespace classes below (`R402DbError`, `Run402EventsPlatformError`, `Run402EmailPlatformError`, `R402SnapshotsError`, `Run402PushError`, `R402AppRepoError`, `Run402UploadError`, `Run402FunctionRunPlatformError`, `CacheInvalidationHostForbiddenError`) carry the same `details` and `next_actions`.
 
 ### `R402DbError` — `db()` / `adminDb()` failures

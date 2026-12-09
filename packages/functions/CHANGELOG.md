@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Docs: which `details.field` an asset refusal carries.** The field names what the helper sent, not the option written: `assets.put`'s `metadata` and `exifPolicy` are refused as the headers `x-run402-asset-metadata` and `x-run402-asset-exif-policy`, and `assets.list`'s `sort` and `filter.<key>` as the query parameters `sort` and `filter_<key>`. The `assets.put` and `assets.list` JSDoc and the README's `Run402ApiError` section now list the mapping. No behavior change.
+
 - `CHANGELOG.md` ships in the package, and each release moves the `Unreleased` entries under that version's heading.
 
 ## 4.5.0 – 4.27.1

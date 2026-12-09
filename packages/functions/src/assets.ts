@@ -50,7 +50,8 @@ export interface AssetPutOptions {
    * `internal.blobs.metadata`. Flat object; values must be string, number,
    * boolean, or string[]. Nested objects are rejected. Serialized size cap:
    * 4 KB. The gateway judges these rules: a bad shape throws `Run402ApiError`
-   * (`code: "INVALID_ASSET_METADATA"`, `details.field`).
+   * (`code: "INVALID_ASSET_METADATA"`), whose `details.field` is the header
+   * the helper sends it in, `x-run402-asset-metadata`.
    *
    * Last-write-wins on re-upload — omitting `metadata` on a subsequent put
    * for the same key clears any previously-stored metadata.
@@ -62,6 +63,9 @@ export interface AssetPutOptions {
    * `'strip'` keeps only the allowlist (camera_make / camera_model /
    * lens_model / exposure_time / f_number / iso / focal_length /
    * datetime_*). Original CAS bytes are NEVER mutated under either policy.
+   * Any other value throws `Run402ApiError` (`code: "INVALID_EXIF_POLICY"`),
+   * whose `details.field` is the header the helper sends it in,
+   * `x-run402-asset-exif-policy`.
    */
   exifPolicy?: "keep" | "strip";
 }
@@ -435,6 +439,14 @@ export const assets = {
    * hero uses, so quota enforcement (402 on storage-tier overage),
    * per-unique-hash storage billing, and immutable-URL retention all match
    * deploy-time behavior.
+   *
+   * A refusal's `details.field` names what the helper sent, not the option
+   * you wrote. `put` sends its options as request headers, so branch on:
+   *
+   * | Option       | `details.field`              | `code`                   |
+   * | ------------ | ---------------------------- | ------------------------ |
+   * | `metadata`   | `x-run402-asset-metadata`    | `INVALID_ASSET_METADATA` |
+   * | `exifPolicy` | `x-run402-asset-exif-policy` | `INVALID_EXIF_POLICY`    |
    */
   async put(
     key: string,
@@ -501,7 +513,18 @@ export const assets = {
    * results to indexed predicates (uploadedBy, tag, format, isImage, plus
    * dimension ranges). The gateway judges sort and filter values: a bad one
    * throws `Run402ApiError` (`INVALID_SORT`, `INVALID_FILTER_KEY`,
-   * `INVALID_FILTER_VALUE`) naming the `filter_<key>` it refused.
+   * `INVALID_FILTER_VALUE`).
+   *
+   * A refusal's `details.field` names the query parameter the helper sent,
+   * not the option you wrote:
+   *
+   * | Option         | `details.field` | `code`                                        |
+   * | -------------- | --------------- | --------------------------------------------- |
+   * | `sort`         | `sort`          | `INVALID_SORT`                                |
+   * | `filter.<key>` | `filter_<key>`  | `INVALID_FILTER_KEY`, `INVALID_FILTER_VALUE`  |
+   *
+   * So a negative `filter.min_width` is refused with
+   * `details.field === "filter_min_width"`.
    *
    * Returns the rows in the order specified by `sort`, with a `next_cursor`
    * for keyset pagination. The cursor is opaque — pass it back as-is on the
