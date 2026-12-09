@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `CHANGELOG.md` ships in the package, and each release moves the `Unreleased` entries under that version's heading.
+
+## 4.5.0 – 4.27.1
+
+One heading for every release in this range: their entries were recorded together and are not split per version.
+
 - **The helper hands function code the gateway's refusal, and checks nothing the gateway owns.** A refused call that threw a plain `Error` now throws the new exported `Run402ApiError` with `status`, `code` (`null` when the body was not JSON), `details` (on a validation refusal, `field` and its rule), `next_actions` and `body`: `assets.*`, `ai.*`, `cache.invalidate*`, mailbox discovery in `email`, and the `auth` account calls. Messages keep their label and status (`Asset put failed (400): …`); what follows the status is now the envelope's `code` and `message`. Three read differently: mailbox discovery reads `Failed to discover mailbox (<status>): …` (was `Failed to discover mailbox: <text>`), an auth account call reads `auth request to <path> failed (<status>): …` (was `… failed: <status>`), and `cache.invalidate*` reads `cache.invalidate(<kind>) failed (<status>): …` (was `… failed: HTTP <status> <body>`); `ai.translate` and `ai.moderate` put the code in front of the message. `R402DbError`, `Run402FunctionRunPlatformError` and `CacheInvalidationHostForbiddenError` gain `details` and `next_actions`, and `R402SnapshotsError`'s `SNAPSHOTS_UNSUPPORTED` carries them. The helper now sends these values as given, and the gateway's 400 with `details.field` answers each on Run402 Cloud; on Run402 Core, which serves only some of these routes, the function-run checks and `assets.sign` (whose TTL and variant check Core gains here) answer the same, and the others are routes Core does not serve:
   - `assets.sign` / `signMany`: `ttl_seconds` (60 to 604800), `variant`, and the `signMany` item count (1 to 1000) and items;
   - `assets.put`: `metadata` keys, shape and 4 KB cap (`INVALID_ASSET_METADATA`) and `exifPolicy` (`INVALID_EXIF_POLICY`); the helper still refuses a value JSON cannot carry, such as a non-finite number;

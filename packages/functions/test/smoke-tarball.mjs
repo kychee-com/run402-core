@@ -105,6 +105,13 @@ try {
     if (!result.includes("browser files OK")) throw new Error("browser file check produced unexpected output: " + result);
   });
 
+  step("the changelog ships in the tarball with an Unreleased heading", () => {
+    const listing = run(`tar -tzf "${tarball}"`);
+    if (!listing.split("\n").includes("package/CHANGELOG.md")) throw new Error("tarball is missing package/CHANGELOG.md");
+    const changelog = readFileSync(join(installDir, "node_modules/@run402/functions/CHANGELOG.md"), "utf8");
+    if (!/^## Unreleased$/m.test(changelog)) throw new Error("packaged CHANGELOG.md has no `## Unreleased` heading");
+  });
+
   step("legacy sentinels throw R402_AUTH_UNKNOWN_EXPORT when called", () => {
     const result = run(
       `node --input-type=module -e "import { getUser } from '@run402/functions'; try { getUser(); console.error('UNEXPECTED: getUser did not throw'); process.exit(1); } catch (e) { if (e?.code !== 'R402_AUTH_UNKNOWN_EXPORT') { console.error('UNEXPECTED error', e); process.exit(1); } console.log('sentinel throws OK'); }"`,

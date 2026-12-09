@@ -95,6 +95,17 @@ jobs:
           echo "old=$CUR" >> "$GITHUB_OUTPUT"
           echo "new=$NEW" >> "$GITHUB_OUTPUT"
 
+      - name: Cut changelog
+        id: changelog
+        if: ${{ inputs.bump != 'none' }}
+        run: |
+          # Move the Unreleased entries under this version's heading before the
+          # pack, so the tarball and the bump commit carry the same changelog.
+          set -euo pipefail
+          RELEASE_DATE=$(date -u +%F)
+          node scripts/cut-changelog.mjs packages/runtime-kernel/CHANGELOG.md "${{ steps.bump.outputs.new }}" "$RELEASE_DATE"
+          echo "date=$RELEASE_DATE" >> "$GITHUB_OUTPUT"
+
       - name: Sync lockfile to reflect new version
         run: |
           if [ "$BUMP" = "none" ]; then
@@ -116,6 +127,7 @@ jobs:
           test -f "$SMOKE/extract/package/dist/index.js"
           test -f "$SMOKE/extract/package/dist/index.d.ts"
           test -f "$SMOKE/extract/package/README.md"
+          test -f "$SMOKE/extract/package/CHANGELOG.md"
           (cd "$SMOKE/extract/package" && npm install --omit=dev)
           (cd "$SMOKE/extract/package" && node -e "import('./dist/index.js').then(m => { for (const key of ['RuntimeKernelTypedError', 'createApplyPlan', 'normalizeStorageKey', 'runtimeCapabilities']) { if (!(key in m)) { console.error('Missing export: ' + key); process.exit(1); } } console.log('runtime-kernel smoke OK'); }).catch(e => { console.error('Import failed:', e.message); process.exit(1); })")
 
@@ -161,7 +173,8 @@ jobs:
             git reset --hard origin/main
             npm version "$NEW" -w packages/runtime-kernel --no-git-tag-version --allow-same-version >/dev/null
             npm install --package-lock-only >/dev/null
-            git add packages/runtime-kernel/package.json package-lock.json
+            node scripts/cut-changelog.mjs packages/runtime-kernel/CHANGELOG.md "$NEW" "${{ steps.changelog.outputs.date }}"
+            git add packages/runtime-kernel/package.json packages/runtime-kernel/CHANGELOG.md package-lock.json
             if git diff --cached --quiet; then
               echo "main is already at @run402/runtime-kernel v$NEW - nothing to commit."
               break

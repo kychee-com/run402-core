@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `CHANGELOG.md` ships in the package, and each release moves the `Unreleased` entries under that version's heading.
+
+## 0.8.28 and earlier
+
+One heading for every release up to this one: their entries were recorded together and are not split per version.
+
 - Depend on `@run402/functions` 4.25.0 (`errors.report` and `errors.markTest`).
 - A function's MCP tools (`functions.*.tools[]`, `@run402/release`) are part of a plan's identity: the target release digest covers them, a change to tools alone is a new release and not a no-op, and an empty list is the same release as none. Core carries tools in its releases and serves no MCP endpoint.
 

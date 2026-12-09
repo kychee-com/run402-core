@@ -63,7 +63,7 @@ try {
 
   step("tarball carries the built code only", () => {
     const listing = run(`tar -tzf "${tarball}"`);
-    const required = ["package/dist/index.js", "package/dist/index.d.ts", "package/LICENSE", "package/README.md"];
+    const required = ["package/dist/index.js", "package/dist/index.d.ts", "package/LICENSE", "package/README.md", "package/CHANGELOG.md"];
     const missing = required.filter((needle) => !listing.includes(needle));
     if (missing.length > 0) {
       throw new Error(`missing tarball entries: ${missing.join(", ")}`);

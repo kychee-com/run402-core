@@ -83,6 +83,7 @@ try {
       "package/docs/compatibility.md",
       "package/docs/field-support.md",
       "package/LICENSE",
+      "package/CHANGELOG.md",
     ];
     const missing = required.filter((needle) => !listing.includes(needle));
     if (missing.length > 0) {

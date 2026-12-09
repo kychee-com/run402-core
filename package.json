@@ -16,7 +16,7 @@
   ],
   "scripts": {
     "build": "npm run build:functions && npm run build:nwc && npm run build:release && npm run build:runtime-kernel && npm run build:core-gateway",
-    "test": "node --test scripts/types-node-engines.test.mjs && npm run build:functions && npm run build:nwc && npm run build:release && npm run build:runtime-kernel && npm run test:functions && npm run test:nwc && npm run test:release && npm run test:runtime-kernel && npm run test:core-gateway",
+    "test": "node --test scripts/types-node-engines.test.mjs scripts/cut-changelog.test.mjs &&npm run build:functions && npm run build:nwc && npm run build:release && npm run build:runtime-kernel && npm run test:functions && npm run test:nwc && npm run test:release && npm run test:runtime-kernel && npm run test:core-gateway",
     "build:functions": "npm run build -w packages/functions",
     "build:nwc": "npm run build -w packages/nwc",
     "build:release": "npm run build -w packages/release",

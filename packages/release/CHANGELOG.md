@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.2 – 0.12.0
+
+One heading for every release in this range: their entries were recorded together and are not split per version.
+
 - A function may declare `class: "run"`: a function that serves only function runs. Validation accepts it beside `standard` and `ssr`, materialization carries it, and both JSON Schemas list it. What a run function may do (its timeout, which requests reach it) is the host's rule.
 
 - A function entry carries its MCP tools: `functions.*.tools[]`, each `{ name?, title?, description, input, annotations?, method?, path? }`. A tool names a request the function answers (`method` defaults to `POST`; `path` may hold `{param}` segments; omitted, it is the function's one exact `POST` route). As with `triggers`, an omitted `tools` means none. Validation refuses with `details.code` one of `MCP_TOOL_SCHEMA_INVALID`, `MCP_TOOL_NAME_INVALID`, `MCP_TOOL_NAME_DUPLICATE` (names are unique across the release, carried-forward functions included) and `MCP_TOOL_PATH_UNSUPPORTED`: at most 100 tools on a function and 64 KiB for one, every `{param}` a required string or integer property of `input`, and scalar remaining arguments for `GET` and `DELETE`, which send a query string. Materialized function entries carry normalized `tools` (named, with their method, sorted), the materialized release digest covers them, `computeReleaseDiff` reports `tools: { added, removed, changed }` by name in both envelopes, names `tools` in a changed function's `fields_changed`, and counts them in the summary. New exports: `validateFunctionTools`, `normalizeFunctionTools`, `assertUniqueToolNames`, `computeToolsDiff`, `toolPathParams`, `toolMethodUsesQuery`, `isValidToolName`, and the types `FunctionToolSpec`, `PortableFunctionTool`, `ToolAnnotations`, `ToolHttpMethod`, `ToolsDiff`. Both JSON Schemas describe `tools`. Whether the named request reaches the function is the runtime's check.
@@ -17,8 +21,6 @@
 - Wire prior mutable-path protection through actual implicit and explicit manifest compilation. Inferred classes are no longer mistaken for explicit immutable declarations during materialization.
 
 - Consolidate filename inference in the pure `static-cache` subpath. Recognize default Vite/Rollup and Astro base64url fingerprints; keep mutable, hidden, numeric-version and nonterminal false positives revalidating. Preserve explicit/prior mutable policy and retained-public eligibility.
-
-## Unreleased
 
 - Add opt-in `routes[].pricing.receipt: "on_fulfillment"` for priced
   function routes, including strict validation, canonicalization, schemas,

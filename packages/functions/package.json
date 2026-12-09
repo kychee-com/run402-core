@@ -18,7 +18,8 @@
     "dist",
     "!dist/*.test.*",
     "browser",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "scripts": {
     "build": "tsc",
