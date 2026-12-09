@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.29 (2026-12-09)
+
 - `CHANGELOG.md` ships in the package, and each release moves the `Unreleased` entries under that version's heading.
 
 ## 0.8.28 and earlier
