@@ -492,7 +492,7 @@ The primitives under it, for your own protocol (service key, no project id argum
 
 | Method | What it does |
 |---|---|
-| `assets.createUpload(key, { sizeBytes, contentType, visibility?, immutable?, exifPolicy?, metadata?, sha256?, owner?, onComplete?: { function }, ttlSeconds?, video?: { transcript?, language?, maxCostUsdMicros? } })` | Open an upload; returns `{ upload_id, mode, part_size_bytes, part_count, parts: [{ part_number, url, byte_start, byte_end }], … }` with up to 64 URLs. Reserves the size against the organization's storage (403 `QUOTA_EXCEEDED` up front). Opening the same key, size and type again returns the same upload with fresh URLs. A `sha256` the project already holds completes at once. |
+| `assets.createUpload(key, { sizeBytes, contentType, visibility?, immutable?, exifPolicy?, metadata?, sha256?, owner?, onComplete?: { function }, ttlSeconds?, video?: { transcript?, stills?, language?, maxCostUsdMicros? } })` | Open an upload; returns `{ upload_id, mode, part_size_bytes, part_count, parts: [{ part_number, url, byte_start, byte_end }], … }` with up to 64 URLs. Reserves the size against the organization's storage (403 `QUOTA_EXCEEDED` up front). Opening the same key, size and type again returns the same upload with fresh URLs. A `sha256` the project already holds completes at once. |
 | `assets.renewUpload(upload_id, { partNumbers?, ttlSeconds? })` | Fresh URLs for the named parts, or for up to 64 parts storage lacks. |
 | `assets.getUpload(upload_id)` | State: `status`, `parts_done` and `bytes_done` from storage, `asset` once `completed`, `error` once `failed`. |
 | `assets.completeUpload(upload_id)` | `verifying` (poll `getUpload`), then `completed` or `failed`. Refuses with `UPLOAD_INCOMPLETE` while a part is missing. |
@@ -500,7 +500,7 @@ The primitives under it, for your own protocol (service key, no project id argum
 
 Failures throw `Run402UploadError` with `status`, `code`, `details` and `next_actions`.
 
-### A video, prepared: a web copy, a poster and a timed transcript
+### A video, prepared: a web copy, a poster, a timed transcript and stills
 
 A video uploaded as is from a phone often will not play in a browser, and none can seek in it before downloading it whole. Declare `video` when you open the upload (`authorize` may return it) and run402 prepares it after the upload completes, on its own GPU machines:
 
@@ -522,8 +522,20 @@ export default uploads.handler({
 });
 ```
 
-- **The web copy** is an H.264/AAC MP4 with its index at the front, deinterlaced when the source is, square pixels, HDR tone-mapped to SDR, the long side at most 1280 px: every browser plays it and seeks in it over `Range` requests on its signed link. **The poster** is a JPEG frame at the same size. **The transcript** (`transcript: true`) is `run402.transcript.v1` JSON: `{ language, language_detected, model, duration_seconds, segments: [{ start_seconds, end_seconds, text }] }` in the spoken language, with no speaker labels and no subtitle files; translating it and writing WebVTT are your app's. Pass `language` (ISO 639-1) when you know it; otherwise it is detected.
-- **Price:** every started minute of video, at least five, at the published per-minute prices (`GET /tiers/v1` `video`), debited from the organization's allowance once the outputs exist. `maxCostUsdMicros` caps it: a longer video fails `MAX_COST_EXCEEDED` before any work and costs nothing. The outputs count in the organization's storage and go when the original is deleted. The same bytes uploaded twice are prepared once.
+A video of things held up to the camera (album pages, letters, slides) can also give back a sharp still of each moment the camera rested. Declare `video: { stills: true }` and sign each still by its `index`:
+
+```js
+onVideo: async (asset) => {
+  // asset.video.stills = { count, manifest }
+  const manifest = await assets.sign(asset.key, { variant: "video_stills" });
+  const stills = await assets.signMany(
+    Array.from({ length: asset.video.stills.count }, (_, index) => ({ key: asset.key, variant: "video_still", index })),
+  );
+},
+```
+
+- **The web copy** is an H.264/AAC MP4 with its index at the front, deinterlaced when the source is, square pixels, HDR tone-mapped to SDR, the long side at most 1280 px: every browser plays it and seeks in it over `Range` requests on its signed link. **The poster** is a JPEG frame at the same size. **The transcript** (`transcript: true`) is `run402.transcript.v1` JSON: `{ language, language_detected, model, duration_seconds, segments: [{ start_seconds, end_seconds, text }] }` in the spoken language, with no speaker labels and no subtitle files; translating it and writing WebVTT are your app's. Pass `language` (ISO 639-1) when you know it; otherwise it is detected. **The stills** (`stills: true`) are JPEGs, one per rest (at least 0.7 s in which the picture barely moves; one per 20 s of a long rest, and at least one per 20 s of video; at most 600), each the rest's sharpest frame with up to 24 more frames aligned and averaged into it, read from the source at twice its size when its short side is under 1080 px. The manifest (`video_stills`) is `run402.stills.v1` JSON: `{ width, height, scale, stills: [{ index, start_seconds, end_seconds, sharpest_seconds, frames_stacked, width, height }] }` in time order.
+- **Price:** every started minute of video, at least five, at the published per-minute prices (`GET /tiers/v1` `video`: preparing, plus the transcript and the stills when declared), debited from the organization's allowance once the outputs exist. `maxCostUsdMicros` caps it: a longer video fails `MAX_COST_EXCEEDED` before any work and costs nothing. The outputs count in the organization's storage and go when the original is deleted. The same bytes uploaded twice are prepared once.
 - **Timing:** a short clip is ready in a few minutes (mostly a machine starting); an hour of tape in tens of minutes. The original is kept whole whatever happens.
 
 ## `snapshots.*` — restore points for your own project

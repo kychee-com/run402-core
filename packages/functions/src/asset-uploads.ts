@@ -50,6 +50,7 @@ export interface UploadState {
   /** The upload's video declaration, when it made one; once completed, where its preparation stands. */
   video?: {
     transcript: boolean;
+    stills: boolean;
     language: string | null;
     max_cost_usd_micros: number | null;
     status?: "preparing" | "ready" | "failed";
@@ -82,13 +83,16 @@ export interface CreateUploadOptions {
   ttlSeconds?: number;
   /**
    * A `video/*` upload to prepare after it completes: a web copy that streams,
-   * a poster, and (with `transcript: true`) a timed transcript in the spoken
-   * language. Billed per started minute of video (at least five) from the organization's
-   * allowance; `language` (ISO 639-1) skips detection; `maxCostUsdMicros`
-   * caps the charge (a longer video fails before any work and costs nothing).
-   * `uploads.handler`'s `onVideo` / `onVideoFailed` hear the result.
+   * a poster, (with `transcript: true`) a timed transcript in the spoken
+   * language, and (with `stills: true`) a sharp still of each moment the camera
+   * rested, as when a page, a letter or an object is held up to it. Billed per
+   * started minute of video (at least five) from the organization's
+   * allowance, each extra at its own minute price; `language` (ISO 639-1) skips
+   * detection; `maxCostUsdMicros` caps the charge (a longer video fails before
+   * any work and costs nothing). `uploads.handler`'s `onVideo` /
+   * `onVideoFailed` hear the result.
    */
-  video?: { transcript?: boolean; language?: string; maxCostUsdMicros?: number };
+  video?: { transcript?: boolean; stills?: boolean; language?: string; maxCostUsdMicros?: number };
 }
 
 /** Why a prepared video failed (`onVideoFailed`); the original upload is kept either way. */
@@ -157,10 +161,10 @@ function validateCreate(key: string, opts: CreateUploadOptions): void {
   if (opts.video !== undefined) {
     const v = opts.video;
     // local-check: argument — the helper reads video's fields to translate them to the wire's names
-    if (v === null || typeof v !== "object" || Array.isArray(v)) throw bad("video must be { transcript?, language?, maxCostUsdMicros? }");
-    const unknownField = Object.keys(v).find((k) => !["transcript", "language", "maxCostUsdMicros"].includes(k));
+    if (v === null || typeof v !== "object" || Array.isArray(v)) throw bad("video must be { transcript?, stills?, language?, maxCostUsdMicros? }");
+    const unknownField = Object.keys(v).find((k) => !["transcript", "stills", "language", "maxCostUsdMicros"].includes(k));
     // local-check: sdk_normalization — the helper's camelCase-to-wire translation would drop a field it does not know
-    if (unknownField) throw bad(`video has no field ${unknownField}; it takes { transcript?, language?, maxCostUsdMicros? }`);
+    if (unknownField) throw bad(`video has no field ${unknownField}; it takes { transcript?, stills?, language?, maxCostUsdMicros? }`);
   }
 }
 
@@ -180,6 +184,7 @@ export async function createUpload(key: string, opts: CreateUploadOptions): Prom
     ttl_seconds: opts.ttlSeconds,
     video: opts.video === undefined ? undefined : {
       transcript: opts.video.transcript,
+      stills: opts.video.stills,
       language: opts.video.language,
       max_cost_usd_micros: opts.video.maxCostUsdMicros,
     },

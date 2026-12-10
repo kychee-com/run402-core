@@ -718,6 +718,7 @@ describe("assets.list — URL fields on each row", () => {
     web: { kind: "video_web", content_type: "video/mp4", size_bytes: 1000, sha256: "aa" },
     poster: { kind: "video_poster", content_type: "image/jpeg", size_bytes: 10, sha256: "bb" },
     transcript: null,
+    stills: { count: 3, manifest: { kind: "video_stills", content_type: "application/json", size_bytes: 400, sha256: "cc" } },
   };
   beforeEach(() => {
     mock.method(globalThis, "fetch", async () =>
@@ -884,6 +885,17 @@ describe("assets.sign", () => {
     });
   });
 
+  it("sends a still's index with video_still, and returns the index signed", async () => {
+    response = new Response(
+      JSON.stringify({ signed_url: "https://cdn.example.com/s", expires_at: "2030-01-01T01:00:00.000Z", expires_in: 3600, variant: "video_still", index: 2 }),
+      { status: 200 },
+    );
+    const result = await assets.sign("albums/page1.mp4", { variant: "video_still", index: 2 });
+    assert.deepEqual(JSON.parse(String(captured!.init.body)), { variant: "video_still", index: 2 });
+    assert.equal(result.variant, "video_still");
+    assert.equal(result.index, 2);
+  });
+
   it("sends an empty body and returns no variant for the original", async () => {
     response = new Response(
       JSON.stringify({ signed_url: "https://s3.example.com/o", expires_at: "2030-01-01T01:00:00.000Z", expires_in: 3600 }),
@@ -982,6 +994,20 @@ describe("assets.signMany", () => {
       expires_at: "2030-01-01T01:00:00.000Z",
       expires_in: 600,
     });
+  });
+
+  it("passes a still's index through and echoes it on the answer", async () => {
+    response = new Response(
+      JSON.stringify({
+        items: [{ key: "albums/page1.mp4", variant: "video_still", index: 4, signed_url: "https://cdn.example.com/s4" }],
+        expires_at: "2030-01-01T01:00:00.000Z",
+        expires_in: 3600,
+      }),
+      { status: 200 },
+    );
+    const result = await assets.signMany([{ key: "albums/page1.mp4", variant: "video_still", index: 4 }]);
+    assert.deepEqual(JSON.parse(String(captured!.init.body)).items, [{ key: "albums/page1.mp4", variant: "video_still", index: 4 }]);
+    assert.deepEqual(result.items[0], { key: "albums/page1.mp4", variant: "video_still", index: 4, signed_url: "https://cdn.example.com/s4" });
   });
 
   it("can be passed unbound, as a signer callback", async () => {

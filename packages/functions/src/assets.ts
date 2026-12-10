@@ -192,8 +192,9 @@ export interface AssetRef {
   };
 
   /** A video upload that declared `video`, once run402 prepared it: the web
-   *  copy, the poster and the transcript, each signed with
-   *  `assets.sign(key, { variant: "video_web" | "video_poster" | "video_transcript" })`. */
+   *  copy, the poster, the transcript and the stills, each signed with
+   *  `assets.sign(key, { variant: "video_web" | "video_poster" | "video_transcript" | "video_stills" })`,
+   *  and one still with `assets.sign(key, { variant: "video_still", index })`. */
   video?: AssetVideo;
 
   // ─── v1.54 — asset shape-contract fields ─────────────────────────────────
@@ -659,9 +660,10 @@ export const assets = {
    * route as the owner-side `r.assets.sign`. Pass `variant` to sign one of
    * an image's encoded variants (`thumb` / `medium` / `large` WebP, or a
    * HEIC source's `display_jpeg`), or one of a prepared video's outputs
-   * (`video_web`, `video_poster`, `video_transcript`; see `AssetRef.video`),
-   * instead of the original; the URL then answers with that object's own
-   * content type. `ttl_seconds` is 60 to
+   * (`video_web`, `video_poster`, `video_transcript`, the stills manifest
+   * `video_stills`, or one still as `video_still` with its `index`; see
+   * `AssetRef.video`), instead of the original; the URL then answers with that
+   * object's own content type. `ttl_seconds` is 60 to
    * 604800 (7 days), default 3600; the gateway judges both, and a bad one
    * throws `Run402ApiError` with `details.field`.
    *
@@ -672,8 +674,8 @@ export const assets = {
    * cache, and it stops working within a minute of the key being deleted or
    * overwritten.
    *
-   * Throws when the key does not exist, or when the key has no such variant
-   * (`Asset sign failed (404): RESOURCE_NOT_FOUND: …`). For several URLs at
+   * Throws when the key does not exist, or when the key has no such variant or
+   * still (`Asset sign failed (404): RESOURCE_NOT_FOUND: …`). For several URLs at
    * once (a srcset, a page of photos) use `assets.signMany`, one request.
    *
    * @example
@@ -687,6 +689,7 @@ export const assets = {
     const body: Record<string, unknown> = {};
     if (opts.ttl_seconds !== undefined) body.ttl_seconds = opts.ttl_seconds;
     if (opts.variant !== undefined) body.variant = opts.variant;
+    if (opts.index !== undefined) body.index = opts.index;
     const res = await fetch(
       storageBase() + "/blob/" + key.split("/").map(encodeURIComponent).join("/") + "/sign",
       {
@@ -705,6 +708,7 @@ export const assets = {
       expires_at: String(raw.expires_at),
       expires_in: Number(raw.expires_in),
       ...(typeof raw.variant === "string" ? { variant: raw.variant as AssetSignVariant } : {}),
+      ...(typeof raw.index === "number" ? { index: raw.index } : {}),
     };
   },
 
@@ -713,7 +717,8 @@ export const assets = {
    * to deliver a page of private images without one round trip per URL.
    *
    * Calls `POST /projects/v1/:project_id/storage/blobs/sign` with the service key. Each item is a
-   * `key` and an optional `variant`; the result's `items` answer them in
+   * `key`, an optional `variant`, and an `index` with `video_still` (one
+   * still of a prepared video); the result's `items` answer them in
    * order, each with `signed_url`, or with `error` (`RESOURCE_NOT_FOUND`,
    * `details.available` for a missing variant) when the project lacks that
    * key or variant, so one stale row does not fail the page. One
@@ -753,6 +758,7 @@ export const assets = {
         const echo = {
           key: String(r.key),
           ...(typeof r.variant === "string" ? { variant: r.variant as AssetSignVariant } : {}),
+          ...(typeof r.index === "number" ? { index: r.index } : {}),
         };
         if (typeof r.signed_url === "string") return { ...echo, signed_url: r.signed_url };
         const err = (r.error ?? {}) as Record<string, unknown>;
@@ -884,8 +890,11 @@ export interface AssetListRow {
 /** The encoded image variants `assets.sign` can sign, as `AssetVariant.kind`. */
 export const ASSET_VARIANT_KINDS = ["thumb", "medium", "large", "display_jpeg"] as const;
 
-/** A prepared video's outputs, signed through the source key like a variant. */
-export const ASSET_VIDEO_OUTPUT_KINDS = ["video_web", "video_poster", "video_transcript"] as const;
+/**
+ * A prepared video's outputs, signed through the source key like a variant.
+ * `video_still` is one still, signed with its `index`; the others are one file each.
+ */
+export const ASSET_VIDEO_OUTPUT_KINDS = ["video_web", "video_poster", "video_transcript", "video_stills", "video_still"] as const;
 export type AssetVideoOutputKind = (typeof ASSET_VIDEO_OUTPUT_KINDS)[number];
 
 /** Everything `assets.sign` / `assets.signMany` can name as `variant`. */
@@ -894,7 +903,7 @@ export type AssetSignVariant = AssetVariant["kind"] | AssetVideoOutputKind;
 
 /** One output of a prepared video (asset-video-processing). */
 export interface AssetVideoOutput {
-  kind: AssetVideoOutputKind;
+  kind: Exclude<AssetVideoOutputKind, "video_still">;
   content_type: string;
   size_bytes: number;
   sha256: string;
@@ -912,6 +921,14 @@ export interface AssetVideo {
   poster: AssetVideoOutput;
   /** `run402.transcript.v1` JSON in the spoken language; null when not declared. */
   transcript: AssetVideoOutput | null;
+  /**
+   * A sharp still of each moment the camera rested; null when not declared.
+   * The manifest (`video_stills`) is `run402.stills.v1` JSON: `{ width, height,
+   * scale, stills: [{ index, start_seconds, end_seconds, sharpest_seconds,
+   * frames_stacked, width, height }] }`. Sign still `i` (0 to `count - 1`) as
+   * `{ variant: "video_still", index: i }`, an `image/jpeg`.
+   */
+  stills: { count: number; manifest: AssetVideoOutput } | null;
 }
 
 /** Options for `assets.sign(key, opts)`. */
@@ -920,6 +937,8 @@ export interface AssetSignOptions {
   ttl_seconds?: number;
   /** Sign this encoded variant, or a prepared video's output, instead of the original. */
   variant?: AssetSignVariant;
+  /** With `variant: "video_still"` only: which still, 0 to `AssetRef.video.stills.count - 1`. */
+  index?: number;
 }
 
 /** Result of `assets.sign(key, opts)`. */
@@ -929,6 +948,8 @@ export interface AssetSignResult {
   expires_in: number;
   /** The variant signed; absent when the original was. */
   variant?: AssetSignVariant;
+  /** The still signed, with `variant: "video_still"`. */
+  index?: number;
 }
 
 /** Most items one `assets.signMany` call may carry. */
@@ -939,6 +960,8 @@ export const ASSET_SIGN_MANY_MAX_ITEMS = 1000;
 export interface AssetSignManyRequestItem {
   key: string;
   variant?: AssetSignVariant;
+  /** With `variant: "video_still"` only: which still. */
+  index?: number;
 }
 
 /** Options for `assets.signMany(items, opts)`. */
@@ -952,14 +975,15 @@ export interface AssetSignItemError {
   /** `RESOURCE_NOT_FOUND` when the project has no such key or variant. */
   code: string;
   message: string;
-  /** `{ field: "key" }`, or `{ field: "variant", variant, available }`. */
+  /** `{ field: "key" }`, `{ field: "variant", variant, available }`, or for a
+   *  missing still `{ field: "index", variant: "video_still", index, still_count, available }`. */
   details?: Record<string, unknown>;
 }
 
 /** One answer of `assets.signMany`, in request order: `signed_url` or `error`. */
 export type AssetSignManyItem =
-  | { key: string; variant?: AssetSignVariant; signed_url: string; error?: undefined }
-  | { key: string; variant?: AssetSignVariant; signed_url?: undefined; error: AssetSignItemError };
+  | { key: string; variant?: AssetSignVariant; index?: number; signed_url: string; error?: undefined }
+  | { key: string; variant?: AssetSignVariant; index?: number; signed_url?: undefined; error: AssetSignItemError };
 
 /** Result of `assets.signMany(items, opts)`. */
 export interface AssetSignManyResult {

@@ -66,11 +66,13 @@ describe("assets.*Upload primitives", () => {
       sizeBytes: 20 * 1024 * 1024, contentType: "video/quicktime", video: { transcript: true, language: "yi", maxCostUsdMicros: 600000 },
     });
     assert.deepEqual((calls[0]!.body as { video: unknown }).video, { transcript: true, language: "yi", max_cost_usd_micros: 600000 });
+    await assets.createUpload("albums/page1.mp4", { sizeBytes: 1024, contentType: "video/mp4", video: { stills: true } });
+    assert.deepEqual((calls[1]!.body as { video: unknown }).video, { stills: true });
     await assert.rejects(
       assets.createUpload("a.zip", { sizeBytes: 1, contentType: "application/zip", video: { transcript: true } }),
       (err: InstanceType<typeof Run402UploadError>) => err instanceof Run402UploadError && err.status === 400 && err.details?.field === "video",
     );
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
   });
 
   it("refuses locally only the call's own shape: key, options, upload id and the video fields it translates", async () => {

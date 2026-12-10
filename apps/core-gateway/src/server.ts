@@ -2353,6 +2353,19 @@ function signedReadTtlInput(body: unknown): number | undefined {
       allowed: [...SIGNABLE_VARIANT_KINDS],
     });
   }
+  // One still is `variant: "video_still"` with an `index`; `index` comes with nothing else.
+  const index = record.index;
+  if (record.variant === "video_still"
+    ? typeof index !== "number" || !Number.isInteger(index) || index < 0 || index >= VIDEO_STILLS_MAX
+    : index !== undefined) {
+    throw new StorageValidationError(
+      "invalid_index",
+      record.variant === "video_still"
+        ? `index must be an integer from 0 to ${VIDEO_STILLS_MAX - 1} with variant video_still`
+        : "index applies only to variant video_still",
+      { field: "index", min: 0, max: VIDEO_STILLS_MAX - 1 },
+    );
+  }
   const ttl = record.ttl_seconds;
   if (ttl === undefined) return undefined;
   if (typeof ttl !== "number" || !Number.isInteger(ttl) || ttl < SIGN_TTL_MIN_SECONDS || ttl > SIGN_TTL_MAX_SECONDS) {
@@ -2375,7 +2388,11 @@ const SIGNABLE_VARIANT_KINDS: readonly string[] = [
   "video_web",
   "video_poster",
   "video_transcript",
+  "video_stills",
+  "video_still",
 ];
+/** The most stills one video gives; a still's `index` is below it. */
+const VIDEO_STILLS_MAX = 600;
 
 function requestBodyBytes(body: unknown): Uint8Array {
   if (body instanceof Uint8Array) return body;
