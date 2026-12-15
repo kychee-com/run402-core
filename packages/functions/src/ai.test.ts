@@ -228,3 +228,45 @@ describe("ai.generateImage", () => {
     );
   });
 });
+
+describe("ai.transcribe", () => {
+  it("posts the key and languages to its project's transcribe route with service credentials", async () => {
+    let url = "";
+    let opts: RequestInit = {};
+    const answer = { key: "voice/a.webm", sha256: "ab", text: "shalom", transcript: { schema: "run402.transcript.v1" }, reused: false, charged_usd_micros: 3000 };
+    mock.method(globalThis, "fetch", async (u: string, o: RequestInit) => {
+      url = u;
+      opts = o;
+      return new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const result = await ai.transcribe({ key: "voice/a.webm", languages: ["he", "en"] });
+    assert.equal(url, "https://test.run402.com/projects/v1/prj_test/ai/transcribe");
+    assert.equal(opts.method, "POST");
+    assert.equal((opts.headers as Record<string, string>).Authorization, "Bearer sk_test");
+    assert.deepEqual(JSON.parse(opts.body as string), { key: "voice/a.webm", languages: ["he", "en"] });
+    assert.deepEqual(result, answer);
+  });
+
+  it("sends no languages when none are given", async () => {
+    let opts: RequestInit = {};
+    mock.method(globalThis, "fetch", async (_u: string, o: RequestInit) => {
+      opts = o;
+      return new Response("{}", { status: 200 });
+    });
+    await ai.transcribe({ key: "voice/a.ogg" });
+    assert.deepEqual(JSON.parse(opts.body as string), { key: "voice/a.ogg" });
+  });
+
+  it("throws Run402ApiError with the gateway's code on a refusal", async () => {
+    mock.method(globalThis, "fetch", async () =>
+      new Response(JSON.stringify({ code: "AUDIO_TOO_LONG", message: "The recording is 840 seconds long", details: { field: "key" } }), { status: 422 }),
+    );
+    await assert.rejects(ai.transcribe({ key: "voice/long.ogg" }), (err: unknown) => {
+      assert.ok(err instanceof Run402ApiError);
+      assert.equal(err.status, 422);
+      assert.equal(err.code, "AUDIO_TOO_LONG");
+      assert.match(err.message, /Transcription failed \(422\)/);
+      return true;
+    });
+  });
+});

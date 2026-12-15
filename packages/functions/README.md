@@ -351,7 +351,7 @@ on rate limit, suppression, or no-mailbox.
 `auth.requireFresh({ maxAge: "10m", amr: ["email_code"] })`, but it never
 satisfies a check for `amr: ["passkey"]`.
 
-## `ai.translate` / `ai.moderate` / `ai.generateImage`
+## `ai.translate` / `ai.moderate` / `ai.generateImage` / `ai.transcribe`
 
 ```ts
 const { text, from } = await ai.translate("Hello world", {
@@ -371,6 +371,19 @@ const image = await ai.generateImage({
 `ai.generateImage` supports `aspect: "square" | "landscape" | "portrait"` and returns base64 image bytes plus `content_type` and `aspect`. It uses the function's `RUN402_SERVICE_KEY` against the project runtime image endpoint; it does **not** need allowance wallets, x402 wrapping, or local signing inside the function. Runtime image generation is billed and rate-limited against the project's organization. The gateway judges `aspect` and the prompt (a blank one included) before it charges; a bad one throws `Run402ApiError` with `status: 400` and `details.field`. Quota, rate-limit, and spend-cap failures throw `Run402ApiError` too, such as `Image generation failed (403): QUOTA_EXCEEDED: ...`; handle them in your app response instead of forwarding raw details to the browser.
 
 Translation requires the AI Translation add-on on the project; moderation is free for all projects.
+
+`ai.transcribe` returns the words in a sound recording the project already stores, for example a voice note a user uploaded through a delegated upload:
+
+```ts
+const { text, transcript, reused, charged_usd_micros } = await ai.transcribe({
+  key: "voice/2026-12-15/note.webm",
+  languages: ["he", "en"], // optional, the likeliest first; omit to detect
+});
+// transcript: { schema: "run402.transcript.v1", language: "he", language_detected: false,
+//               model: "scribe_v3", duration_seconds: 14.8, segments: [{ start_seconds, end_seconds, text }] }
+```
+
+The recording is an `audio/*` asset of at most 25,000,000 bytes and 600 seconds. It costs $0.0002 a second ($0.012 a minute) from the organization's allowance, debited before the provider is called and refunded when nothing is kept. The bytes have one transcript: calling again for them (under any key) answers `reused: true` and charges nothing; deleting the last asset holding them deletes the words. A refusal throws `Run402ApiError`: `AUDIO_TOO_LARGE`, `AUDIO_TOO_LONG` or `AUDIO_UNDECODABLE` (422), `ALLOWANCE_INSUFFICIENT` (403), `TRANSCRIPTION_IN_PROGRESS` (409, retry after `Retry-After` for the kept words), `TRANSCRIPTION_FAILED` (502), `TRANSCRIPTION_UNAVAILABLE` (503).
 
 ## `assets.put(...)` — upload runtime assets
 
