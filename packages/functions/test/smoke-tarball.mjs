@@ -105,6 +105,24 @@ try {
     if (!result.includes("browser files OK")) throw new Error("browser file check produced unexpected output: " + result);
   });
 
+  step("the upload client and its declarations ship and resolve through the package exports, and it loads in Node", () => {
+    const listing = run(`tar -tzf "${tarball}"`);
+    for (const file of ["package/browser/upload.js", "package/browser/upload.d.ts"]) {
+      if (!listing.split("\n").includes(file)) throw new Error(`tarball is missing ${file}`);
+    }
+    const result = run(
+      `node --input-type=module -e "
+        const { uploadFile } = await import('@run402/functions/browser/upload.js');
+        if (typeof uploadFile !== 'function') { console.error('uploadFile is not a function'); process.exit(1); }
+        const err = await uploadFile(new Blob(['x']), { endpoint: 'http://127.0.0.1:9/none' }).catch((e) => e);
+        if (err.code !== 'invalid_options') { console.error('a nameless Blob was not refused: ' + err.code); process.exit(1); }
+        console.log('upload client OK');
+      "`,
+      { cwd: installDir },
+    );
+    if (!result.includes("upload client OK")) throw new Error("upload client check produced unexpected output: " + result);
+  });
+
   step("the changelog ships in the tarball with an Unreleased heading", () => {
     const listing = run(`tar -tzf "${tarball}"`);
     if (!listing.split("\n").includes("package/CHANGELOG.md")) throw new Error("tarball is missing package/CHANGELOG.md");

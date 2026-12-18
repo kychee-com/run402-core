@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`uploadFile` runs in Node too, takes a `name`, and ships its types.** `@run402/functions/browser/upload.js` works in Node 18+ as it is, with a Blob from `fs.openAsBlob` (read part by part), an absolute `endpoint` and `headers`, so a script sends a file through an app's `uploads.handler` with the same client a page uses, instead of writing its own. New option `name`, the name sent to the handler (default `file.name`); a file with neither rejects with `code: "invalid_options"` before any request, where a nameless Blob used to reach the handler and get 400. The module ships `browser/upload.d.ts` (`uploadFile`, `UploadOptions`, `UploadProgress`, `UploadError`, `UploadedAsset`), named in the package's `exports`, so a TypeScript caller needs no declaration of its own. Since the gateway no longer signs a `Content-Type` into a `single` upload's URL (the stored asset takes the declared type), a client of your own needs no type on its PUT; the README says it must still stop retrying a part storage keeps refusing.
+
 ## 4.27.2 (2026-12-09)
 
 - **Docs: which `details.field` an asset refusal carries.** The field names what the helper sent, not the option written: `assets.put`'s `metadata` and `exifPolicy` are refused as the headers `x-run402-asset-metadata` and `x-run402-asset-exif-policy`, and `assets.list`'s `sort` and `filter.<key>` as the query parameters `sort` and `filter_<key>`. The `assets.put` and `assets.list` JSDoc and the README's `Run402ApiError` section now list the mapping. No behavior change.

@@ -486,9 +486,25 @@ const asset = await uploadFile(input.files[0], {
 
 `uploadFile` sends 8 MiB parts four at a time (`concurrency`), retries a failed part with backoff and waits for an offline phone to come back, renews URLs that expire, and remembers the upload in IndexedDB: after a reload, picking the same file again resumes it and sends only the parts storage lacks. It computes no hash; the gateway hashes the finished file. A refusal rejects with the server's `code` and `status` (`QUOTA_EXCEEDED`, `UPLOAD_REFUSED`, `AUTH_REQUIRED`); a failed verification rejects with `code: "upload_failed"` and `.upload`.
 
+The same `uploadFile` runs in Node 18+, for a script that sends a file through your handler (a job that builds an export, a worker, an operator's tool). A Blob has no name, so pass `name`; give the endpoint as an absolute URL, and the headers your `identify` reads:
+
+```js
+import fs from "node:fs";
+import { uploadFile } from "@run402/functions/browser/upload.js";
+
+const file = await fs.openAsBlob("export.zip"); // read from disk part by part, never whole
+const asset = await uploadFile(file, {
+  endpoint: "https://app.example/api/uploads",
+  name: "export.zip",
+  headers: { Authorization: `Bearer ${token}` },
+});
+```
+
+Without IndexedDB, opening the same file again finds the open upload and sends only the parts storage lacks. A part storage keeps refusing rejects with `code: "part_failed"` after eight attempts; a file with no name rejects with `code: "invalid_options"` before any request. The module ships its declarations (`browser/upload.d.ts`): `uploadFile`, `UploadOptions`, `UploadProgress`, `UploadError`.
+
 The handler checks that every call after the first comes from the upload's owner (anyone else gets 404). It needs `RUN402_FUNCTION_NAME`, set in every deployed function, to receive its own completion run; pass `functionName` where it is not set.
 
-The primitives under it, for your own protocol (service key, no project id argument):
+The primitives under it, for your own protocol (service key, no project id argument). Prefer the handler and `uploadFile`: a client of your own must stop retrying a part storage keeps refusing. A part URL signs the part's exact length only, so a PUT needs no `Content-Type` (the stored asset takes the declared `contentType`) and no checksum header.
 
 | Method | What it does |
 |---|---|

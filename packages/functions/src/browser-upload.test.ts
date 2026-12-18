@@ -4,7 +4,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-// @ts-expect-error — plain JS module without declarations
 const { uploadFile } = await import("../browser/upload.js");
 
 const MiB = 1024 * 1024;

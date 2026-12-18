@@ -1,5 +1,5 @@
 /*
- * Run402 delegated uploads — the browser half. The page imports it
+ * Run402 delegated uploads — the client half. A page imports it
  *
  *   import { uploadFile } from "@run402/functions/browser/upload.js";
  *   const asset = await uploadFile(file, { endpoint: "/api/uploads", onProgress });
@@ -8,19 +8,32 @@
  * The bytes go straight from this page to storage through presigned part URLs;
  * the app's server never carries them.
  *
+ * It runs in Node 18+ as it is (it needs only `fetch` and a `Blob`), for a
+ * script that sends a file through an app's handler. A Blob carries no name,
+ * so pass one, with an absolute endpoint and the headers the handler wants:
+ *
+ *   const file = await fs.openAsBlob("copy.zip");
+ *   await uploadFile(file, { endpoint: "https://app.example/api/uploads",
+ *     name: "copy.zip", headers: { Authorization: "Bearer …" } });
+ *
+ * Types: `browser/upload.d.ts`, beside this file.
+ *
  * What it does for you:
  *   - sends up to `concurrency` parts at once (default 4), each of at most 8 MiB;
  *   - retries a failed part with backoff, and waits for the connection to come
  *     back when the phone goes offline;
  *   - fetches fresh URLs when a batch runs out or expires;
  *   - reports `{ bytes_done, size, fraction }` after each part;
- *   - remembers the upload in IndexedDB, so when the page reloads and the user
- *     picks the same file again, it resumes, sending only what storage lacks;
+ *   - remembers the upload in IndexedDB where there is one, so when the page
+ *     reloads and the user picks the same file again, it resumes, sending only
+ *     what storage lacks (without IndexedDB, opening the same file again finds
+ *     the open upload all the same, and sends only what storage lacks);
  *   - completes, waits for verification, and resolves to the stored asset.
  * It computes no hash: the server hashes the finished file.
  *
  * Failures reject with an Error whose `.code` says what happened:
- * "aborted" (your `signal`), "upload_failed" (with `.upload`, the server's
+ * "invalid_options" (before any request), "aborted" (your `signal`),
+ * "part_failed" (a part refused eight times), "upload_failed" (with `.upload`, the server's
  * verdict), or the server's own code with `.status` (e.g. "QUOTA_EXCEEDED",
  * "UPLOAD_REFUSED", "AUTH_REQUIRED").
  *
@@ -76,8 +89,8 @@ function idb(env, mode, fn) {
   }).catch(function () { return null; });
 }
 
-function memoryKey(endpoint, file) {
-  return [endpoint, file.name, file.size, file.lastModified || 0].join("|");
+function memoryKey(opts, file) {
+  return [opts.endpoint, opts.name, file.size, file.lastModified || 0].join("|");
 }
 
 // ---- Talking to the handler ----------------------------------------------------
@@ -118,7 +131,7 @@ function partLength(state, n) {
 
 /** Resume a remembered upload, or open a new one. */
 function begin(env, file, opts) {
-  var key = memoryKey(opts.endpoint, file);
+  var key = memoryKey(opts, file);
   return idb(env, "readonly", function (s) { return s.get(key); }).then(function (remembered) {
     if (!remembered) return open();
     return api(env, "GET", joinUrl(opts.endpoint, "/" + remembered), undefined, opts).then(function (state) {
@@ -131,7 +144,7 @@ function begin(env, file, opts) {
   });
 
   function open() {
-    return api(env, "POST", opts.endpoint, { name: file.name, size: file.size, type: file.type || "application/octet-stream" }, opts)
+    return api(env, "POST", opts.endpoint, { name: opts.name, size: file.size, type: file.type || "application/octet-stream" }, opts)
       .then(function (state) {
         return idb(env, "readwrite", function (s) { return s.put(state.upload_id, key); }).then(function () { return state; });
       });
@@ -142,7 +155,7 @@ function begin(env, file, opts) {
 }
 
 function forgetFile(env, file, opts) {
-  return idb(env, "readwrite", function (s) { return s.delete(memoryKey(opts.endpoint, file)); });
+  return idb(env, "readwrite", function (s) { return s.delete(memoryKey(opts, file)); });
 }
 
 /** Send every part storage lacks, `concurrency` at a time. */
@@ -244,7 +257,8 @@ function finish(env, state, opts) {
 /**
  * Upload `file` through the handler at `endpoint`; resolves to the stored asset.
  *
- * Options: `endpoint` (required), `concurrency` (4), `onProgress(p)`,
+ * Options: `endpoint` (required), `name` (the file's name; required for a
+ * Blob, which has none), `concurrency` (4), `onProgress(p)`,
  * `signal` (AbortSignal: stops sending; the upload stays resumable),
  * `headers` (extra headers for the handler calls, e.g. Authorization),
  * `credentials` ("same-origin").
@@ -262,6 +276,11 @@ export function uploadFile(file, options) {
   if (!opts.endpoint) return Promise.reject(fail("invalid_options", "uploadFile: endpoint is required"));
   if (!file || typeof file.slice !== "function" || typeof file.size !== "number") {
     return Promise.reject(fail("invalid_options", "uploadFile: file must be a File or Blob"));
+  }
+  // A File carries its name; a Blob (in Node, `fs.openAsBlob`) does not, and the handler needs one to open the upload.
+  opts.name = typeof opts.name === "string" && opts.name ? opts.name : file.name;
+  if (typeof opts.name !== "string" || !opts.name) {
+    return Promise.reject(fail("invalid_options", "uploadFile: this file has no name; pass options.name (a Blob, such as one from fs.openAsBlob, carries none)"));
   }
   if (opts.signal && opts.signal.aborted) return Promise.reject(fail("aborted", "Upload aborted"));
   return begin(env, file, opts).then(function (state) {
