@@ -1,7 +1,7 @@
 {
   "owner": "core",
   "repository": "kychee-com/run402-core",
-  "revision": "8a95bbde29367ff98b37cd6c0e20b79988faf004",
+  "revision": "4f69f573bed057458c2bf08d95db9935286bddfc",
   "sources": [
     {
       "source": "packages/functions/src/auth/errors.ts",
@@ -54,7 +54,7 @@
     },
     {
       "source": "packages/functions/src/function-runs.ts",
-      "sourceDigest": "a0ea825bc3019ead7d86ae75d5425092629a07517dd342362b5380eed069639d",
+      "sourceDigest": "b73b94e3bf5cc94cf56177412ae4285c9661ecee19ba6f0ac4108f527ea64e6c",
       "codes": [
         "R402_FUNCTION_RUN_INVALID_INPUT",
         "R402_FUNCTION_RUN_MISSING_CONTEXT"
