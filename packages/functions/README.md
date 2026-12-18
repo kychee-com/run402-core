@@ -934,6 +934,18 @@ export default async function handler(req: Request): Promise<Response> {
 - After `revoke`, the client's next tool call answers HTTP 401 with `WWW-Authenticate`, so it asks the person to sign in again.
 - Without building a page, link to the hosted one at `/_run402/account/connections` (Run402 Cloud). It follows your release's `site.sign_in_path` for signed-out visitors.
 
+## `functions.runs.get` / `cancel` and `jobs.get` / `cancel` — read and stop work under way
+
+`functions.runs.get(run_id)` reads a function run of the project (`status`, `terminal`, `function_name`, `attempts`, `last_error`), and `functions.runs.cancel(run_id)` cancels one that has not finished; both return the run's handle. `jobs.get(job_id)` and `jobs.cancel(job_id)` do the same for a managed job (`job_id`, `job_type`, `status`, …). They use the project's key and, unlike `functions.runs.create`, need no active function run, so a site's request handler may call them too. A refusal is thrown, never read as a state: a run call throws `Run402FunctionRunPlatformError`, and a job call throws `Run402ApiError`, each with the gateway's `status` and `code`.
+
+```ts
+import { functions, jobs } from "@run402/functions";
+
+const run = await functions.runs.get(runId);
+if (run.terminal) await finishUp(run);
+await jobs.cancel(jobId); // the video job behind a file just deleted
+```
+
 ## Scheduled functions
 
 Run402 Cloud and Run402 Core both use release manifest `functions.replace.<name>.triggers[]` entries for cron-style schedule triggers. A schedule trigger creates a durable function run, so handler code can use the same `defineFunctionRuns(...)` path for delayed work, webhook redrive, and scheduled sweeps. In Run402 Core this is a single-node gateway scheduler, not a managed distributed jobs system.

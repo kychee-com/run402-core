@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Read and cancel runs and jobs.** `functions.runs.get(run_id)` and `functions.runs.cancel(run_id)` (also on a handler's `ctx.functions.runs`) read and cancel a function run of the project and return its handle. The new `jobs.get(job_id)` and `jobs.cancel(job_id)` do the same for a managed job (`ManagedJob`). They need no active function run. A refusal throws `Run402FunctionRunPlatformError` (runs) or `Run402ApiError` (jobs), with the gateway's `status` and `code`.
+
 ## 4.29.0 (2026-12-18)
 
 - **`email` sends from the mailbox you name, and reads mail.** `email.send` takes `mailbox` (a slug or `mbx_…` id) and `from_address`, in raw and template mode; a name no mailbox has throws `EmailConfigurationError` `MAILBOX_NOT_FOUND`, and a named mailbox that cannot send throws `MAILBOX_NOT_SEND_READY`, both before any send. New `email.listMailboxes()`, `email.list({ mailbox?, limit?, after?, direction? })` (one page: `{ messages, has_more, next_cursor }`) and `email.get(message_id, { mailbox? })`, typed with the platform's field names (`EmailMailbox`, `EmailMessage`, `EmailMessagePage`, `EmailListOptions`, `EmailReadOptions`). A read needs no mailbox that can send, so a suspended mailbox's mail stays readable. `EmailConfigurationError` is now exported. An app that wrote its own mailbox client for any of this can drop it.

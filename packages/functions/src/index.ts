@@ -58,6 +58,8 @@ export {
 export { getSession, currentUser, getCurrentUser, getServerSession } from "./auth/index.js";
 export { email, EmailConfigurationError, Run402EmailPlatformError } from "./email.js";
 export type { EmailAttachment, EmailSendOptions, EmailRawOptions, EmailTemplateOptions, EmailSendResult, EmailMailbox, EmailMessage, EmailMessagePage, EmailReadOptions, EmailListOptions } from "./email.js";
+export { jobs } from "./jobs.js";
+export type { ManagedJob } from "./jobs.js";
 export { ai } from "./ai.js";
 export type {
   GenerateImageOptions,

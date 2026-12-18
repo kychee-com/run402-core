@@ -405,6 +405,33 @@ async function createFunctionRun<Payload extends Record<string, unknown> = Recor
   return res.json() as Promise<FunctionRunHandle>;
 }
 
+/**
+ * A run of this project and the platform's answer to it: `GET /functions/v1/runs/:run_id`, or with `action: "cancel"` its cancel.
+ * Unlike `create`, it names no parent run, so it needs no active function context: a site's request handler may call it.
+ */
+async function runRequest(runId: string, action?: "cancel"): Promise<FunctionRunHandle> {
+  if (typeof runId !== "string" || runId.trim() === "") {
+    // local-check: argument — the run id is a required argument of the call
+    throw new Run402FunctionRunInputError("runId is required", "runId");
+  }
+  const label = action ? "Function run cancel" : "Function run read";
+  const res = await fetch(`${config.API_BASE}/functions/v1/runs/${encodeURIComponent(runId)}${action ? "/cancel" : ""}`, {
+    method: action ? "POST" : "GET",
+    headers: { Authorization: `Bearer ${config.SERVICE_KEY}` },
+  });
+  if (!res.ok) {
+    const errorBody = await readErrorBody(res);
+    // gateway-refusal — the gateway's answer to the run read or cancel, its envelope carried on the error
+    throw new Run402FunctionRunPlatformError(res.status, errorBody, `${label} failed (${res.status}): ${platformMessage(errorBody)}`);
+  }
+  return res.json() as Promise<FunctionRunHandle>;
+}
+
+/** The run's handle: `status`, `terminal`, `function_name`, `attempts`, `last_error`. */
+const getFunctionRun = (runId: string) => runRequest(runId);
+/** Cancels a run that has not finished, and returns its handle. */
+const cancelFunctionRun = (runId: string) => runRequest(runId, "cancel");
+
 export const functions = {
   isFunctionRun,
   parseFunctionRun,
@@ -414,6 +441,8 @@ export const functions = {
   },
   runs: {
     create: createFunctionRun,
+    get: getFunctionRun,
+    cancel: cancelFunctionRun,
   },
 };
 
