@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.30.0 (2026-12-18)
+
 - **Read and cancel runs and jobs.** `functions.runs.get(run_id)` and `functions.runs.cancel(run_id)` (also on a handler's `ctx.functions.runs`) read and cancel a function run of the project and return its handle. The new `jobs.get(job_id)` and `jobs.cancel(job_id)` do the same for a managed job (`ManagedJob`). They need no active function run. A refusal throws `Run402FunctionRunPlatformError` (runs) or `Run402ApiError` (jobs), with the gateway's `status` and `code`.
 
 ## 4.29.0 (2026-12-18)
