@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.32.0 (2026-12-18)
+
 - **`verifyWebhook` checks a signature under another header.** `{ header: "X-Colony-Signature-256" }` reads the signature from that header (any case, and only that one) in the same scheme: `t=<unix>,v1=<hex>` over `${t}.${rawBody}`, HMAC-SHA256. A receiver of another sender's webhooks signed this way no longer writes its own check. Omitted, the header is `Run402-Signature`, as before.
 
 ## 4.31.0 (2026-12-18)
