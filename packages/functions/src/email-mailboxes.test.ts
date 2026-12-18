@@ -1,4 +1,4 @@
-// A function names the mailbox it sends from and reads its mail (specs/run402/email-send.md).
+// A function names the mailbox it sends from and reads its mail.
 import { describe, it, mock, afterEach } from "node:test";
 import assert from "node:assert/strict";
 

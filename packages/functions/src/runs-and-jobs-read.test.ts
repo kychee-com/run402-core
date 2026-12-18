@@ -1,5 +1,4 @@
-// A function reads and cancels its project's function runs and managed jobs
-// (specs/run402/durable-function-requests-client-surface.md, specs/run402/managed-jobs.md).
+// A function reads and cancels its project's function runs and managed jobs.
 import { describe, it, mock, afterEach } from "node:test";
 import assert from "node:assert/strict";
 

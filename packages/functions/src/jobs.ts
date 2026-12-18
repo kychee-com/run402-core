@@ -32,7 +32,7 @@ async function jobRequest(jobId: string, method: "GET" | "DELETE"): Promise<Mana
 }
 
 /**
- * The project's managed jobs, read and cancelled with the project's key (specs/run402/managed-jobs.md).
+ * The project's managed jobs, read and cancelled with the project's key.
  * A refusal throws `Run402ApiError` with the gateway's `status`, `code`, `details` and `next_actions`.
  */
 export const jobs = {
