@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.31.0 (2026-12-18)
+
 - **`email.getRaw(message_id, { mailbox? })` reads a message's raw bytes.** The message as received or sent, RFC 822 (`message/rfc822`), as a `Uint8Array`, from the mailbox named or the one a read uses by default; a refusal throws `Run402ApiError`. A function that keeps an inbound message whole, attachments included, no longer calls the mailbox route itself.
 - **`assets.list` hands back `has_more` and `reset`.** The result is `{ blobs, next_cursor, has_more, reset }`, as the gateway answers: `has_more` is false on the last page, and `reset: true` says the cursor sent was unusable (issued for another sort, or malformed) and the page is the listing's first again. The helper used to drop both, so a caller paging by `next_cursor` alone could not tell a restarted listing from the next page. A gateway that sends neither gives `has_more: next_cursor !== null` and `reset: false`.
 
