@@ -321,6 +321,23 @@ await email.send({
 
 `bcc` sends the same message to each address, and no header of any copy names a blind copy. Each blind copy counts as one send against the project's email limits. A suppressed blind copy refuses the whole send with `RECIPIENT_SUPPRESSED` (`details.field: "bcc"`). The result's `bcc` lists each address. A blind copy's later bounce shows on the message's `bcc` entry and never marks the message failed. There is no `cc`, and Run402 Core refuses `bcc` and `cc`.
 
+**Another mailbox, another address.** `mailbox` names the mailbox to send from (its slug or `mbx_…` id); omitted, the default outbound one. `from_address` sends as another address the mailbox may use: one of its plus addresses, or, from a custom domain's catch-all, any local part no mailbox owns. The platform refuses any other with `FROM_ADDRESS_NOT_ALLOWED`, and the result names the address used. A name no mailbox has throws `EmailConfigurationError` `MAILBOX_NOT_FOUND`, and a named mailbox that cannot send (suspended, say) throws `MAILBOX_NOT_SEND_READY`, both before anything is sent. `EmailConfigurationError` is exported.
+
+```ts
+await email.send({ mailbox: "letters", from_address: "ada@example.com", to: "archive@example.org", subject: "Your records", text: "…" });
+```
+
+**Reading mail.** `email.listMailboxes()` lists the project's mailboxes. `email.list({ mailbox?, limit?, after?, direction? })` reads one page of a mailbox's messages, newest first (`{ messages, has_more, next_cursor }`; pass `next_cursor` as `after`), and `email.get(message_id, { mailbox? })` reads one message with its `replies`. A message carries the platform's own fields (`message_id`, `direction`, `from_address`, `to_address`, `subject`, `body_text`, `status`, `created_at`, and on an inbound one `delivered_to` and `in_reply_to_id`). With no `mailbox`, a read uses the default outbound mailbox, else the project's only one. A read never needs the mailbox to be able to send, so a suspended mailbox's mail stays readable. This is how a function reconciles replies when a `reply_received` trigger never came:
+
+```ts
+let after: string | undefined;
+do {
+  const page = await email.list({ mailbox: "letters", direction: "inbound", limit: 200, after });
+  for (const m of page.messages) if (!(await known(m.message_id))) await takeIn(await email.get(m.message_id, { mailbox: "letters" }));
+  after = page.next_cursor ?? undefined;
+} while (after);
+```
+
 Templates: `project_invite` (`project_name`, `invite_url`), `magic_link`
 (`project_name`, `expires_in`, plus `link_url`, `code`, or both according to
 the selected email-auth delivery mode), `notification` (`project_name`,
@@ -1037,7 +1054,7 @@ try {
 
 ### `Run402EmailPlatformError` — `email.send()` failures
 
-`email.send()` throws `Run402EmailPlatformError` (exported) when the gateway answers the send with a non-2xx response. It keeps the gateway's error envelope: `code` (the envelope's `code`, or its `error` when that is the only field, else `email_platform_error`), `status`, `details`, `next_actions`, and the full `body`. `message` stays human-readable: `Email send failed (<status>): <gateway message>`. Mailbox selection problems found before any send keep throwing `EmailConfigurationError`.
+`email.send()` throws `Run402EmailPlatformError` (exported) when the gateway answers the send with a non-2xx response. It keeps the gateway's error envelope: `code` (the envelope's `code`, or its `error` when that is the only field, else `email_platform_error`), `status`, `details`, `next_actions`, and the full `body`. `message` stays human-readable: `Email send failed (<status>): <gateway message>`. Mailbox selection problems found before any send throw `EmailConfigurationError` (exported), with `code` (`AMBIGUOUS_MAILBOX`, `DEFAULT_MAILBOX_REQUIRED`, `DEFAULT_MAILBOX_INVALID`, `PROVIDER_NOT_CONFIGURED`, `MAILBOX_NOT_FOUND`, `MAILBOX_NOT_SEND_READY`), `details.candidates` and `next_actions`. A refused `email.list` or `email.get` throws `Run402ApiError`.
 
 ```ts
 import { email, Run402EmailPlatformError } from "@run402/functions";

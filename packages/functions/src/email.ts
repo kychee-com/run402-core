@@ -12,6 +12,19 @@ interface EmailRawEnvelope {
   subject: string;
   from_name?: string;
   /**
+   * The mailbox to send from: a slug or `mbx_…` id of this project's mailboxes.
+   * Omitted: the project's `default_outbound_mailbox_id`. A name no mailbox has
+   * throws `EmailConfigurationError` `MAILBOX_NOT_FOUND` before any send.
+   */
+  mailbox?: string;
+  /**
+   * Send as another address: the mailbox's own, one of its plus addresses, or,
+   * from a custom domain's catch-all, any local part no mailbox owns. Passed
+   * through unchanged; the platform refuses an address the mailbox may not use
+   * (`FROM_ADDRESS_NOT_ALLOWED`), and the result names the address used.
+   */
+  from_address?: string;
+  /**
    * Files sent with the message, passed to the platform unchanged. An entry
    * naming `content_id` is an inline image, shown in the body where the html
    * says `<img src="cid:<content_id>">`. The platform owns every rule (how
@@ -45,6 +58,10 @@ export interface EmailTemplateOptions {
   template: string;
   variables?: Record<string, string>;
   from_name?: string;
+  /** The mailbox to send from, as on {@link EmailRawOptions.mailbox}. */
+  mailbox?: string;
+  /** The address to send as, as on {@link EmailRawOptions.from_address}. */
+  from_address?: string;
   subject?: never;
   html?: never;
   text?: never;
@@ -62,7 +79,8 @@ export interface EmailSendResult {
   [key: string]: unknown;
 }
 
-interface MailboxSummary {
+/** One of the project's mailboxes, as `GET /mailboxes/v1` lists it. */
+export interface EmailMailbox {
   mailbox_id: string;
   slug?: string;
   address?: string;
@@ -71,6 +89,53 @@ interface MailboxSummary {
   is_auth_sender?: boolean;
   can_send?: boolean;
   send_blocked_reason?: string | null;
+  [key: string]: unknown;
+}
+type MailboxSummary = EmailMailbox;
+
+/** A message of a mailbox, sent or received, with the platform's own field names. */
+export interface EmailMessage {
+  message_id: string;
+  mailbox_id: string;
+  direction: "inbound" | "outbound";
+  template: string | null;
+  to_address: string | null;
+  from_address: string | null;
+  subject: string | null;
+  body_text: string | null;
+  /** `sent`, `delivered`, `bounced`, `complained` for a sent message; `received` for an inbound one. */
+  status: string;
+  created_at: string;
+  attachments_meta?: Array<{ filename: string; content_type: string; size_bytes: number; content_id?: string }> | null;
+  bcc?: Array<{ address: string; status: string; bounce_type: string | null }>;
+  /** Inbound only: every address of this mailbox the message was delivered to. */
+  delivered_to?: string[];
+  /** Inbound only: the message of this mailbox it answers, by its thread; null when it is in no known thread. */
+  in_reply_to_id?: string | null;
+  /** On `email.get` only: the messages that answer this one, oldest first. */
+  replies?: EmailMessage[];
+  [key: string]: unknown;
+}
+
+/** One page of a mailbox's messages, newest first. Pass `next_cursor` as `after` for the next. */
+export interface EmailMessagePage {
+  messages: EmailMessage[];
+  has_more: boolean;
+  next_cursor: string | null;
+}
+
+export interface EmailReadOptions {
+  /** A slug or `mbx_…` id. Omitted: the default outbound mailbox, else the project's only mailbox. */
+  mailbox?: string;
+}
+
+export interface EmailListOptions extends EmailReadOptions {
+  /** 1 to 200; the platform's default is 50. */
+  limit?: number;
+  /** The `next_cursor` of the page before. */
+  after?: string;
+  /** One direction only; omitted, both. */
+  direction?: "inbound" | "outbound";
 }
 
 interface MailboxListResponse {
@@ -90,7 +155,13 @@ interface MailboxListResponse {
 export class EmailConfigurationError extends Error {
   constructor(
     message: string,
-    public code: "AMBIGUOUS_MAILBOX" | "DEFAULT_MAILBOX_REQUIRED" | "DEFAULT_MAILBOX_INVALID" | "PROVIDER_NOT_CONFIGURED",
+    public code:
+      | "AMBIGUOUS_MAILBOX"
+      | "DEFAULT_MAILBOX_REQUIRED"
+      | "DEFAULT_MAILBOX_INVALID"
+      | "PROVIDER_NOT_CONFIGURED"
+      | "MAILBOX_NOT_FOUND"
+      | "MAILBOX_NOT_SEND_READY",
     public details: Record<string, unknown> = {},
     public next_actions: unknown[] = [],
   ) {
@@ -170,17 +241,70 @@ async function sendFailure(res: Response): Promise<Run402EmailPlatformError> {
   return new Run402EmailPlatformError(res.status, body, "Email send failed (" + res.status + "): " + message);
 }
 
+function canSend(mailbox: MailboxSummary): boolean {
+  return mailbox.can_send !== false && mailbox.status !== "suspended" && mailbox.status !== "tombstoned";
+}
+
+async function gatewayRead<T>(path: string, what: string): Promise<T> {
+  const res = await fetch(config.API_BASE + path, { headers: { Authorization: "Bearer " + config.SERVICE_KEY } });
+  // gateway-refusal — the gateway's answer to a mailbox read, relayed as Run402ApiError
+  if (!res.ok) throw await apiErrorFromResponse(res, what);
+  return (await res.json()) as T;
+}
+
+const listMailboxes = () => gatewayRead<MailboxListResponse>("/mailboxes/v1", "Failed to discover mailbox");
+
+/** The mailbox a slug or id names. A send also needs it able to send; a read does not. */
+async function namedMailbox(selector: string, purpose: "send" | "read"): Promise<string> {
+  const data = await listMailboxes();
+  const mailboxes = data.mailboxes || [];
+  const found = mailboxes.find((m) => m.mailbox_id === selector || m.slug === selector);
+  if (!found) {
+    // local-check: sdk_normalization — the helper resolves a slug from the list the gateway returned (its routes take ids)
+    throw new EmailConfigurationError(
+      `No mailbox of this project is named "${selector}"`,
+      "MAILBOX_NOT_FOUND",
+      { resource_kind: "mailbox", mailbox: selector, candidates: mailboxes.map(safeMailboxCandidate) },
+      data.next_actions || createMailboxNextActions(),
+    );
+  }
+  if (purpose === "send" && !canSend(found)) {
+    // local-check: sdk_normalization — the helper reads the provider readiness the mailbox list reported
+    if (isProviderBlocked(found, data)) throw providerConfigurationError(data, mailboxes);
+    // local-check: sdk_normalization — the helper reads the send readiness the mailbox list reported
+    throw new EmailConfigurationError(
+      `The mailbox "${selector}" cannot send (${found.send_blocked_reason ?? found.status ?? "blocked"})`,
+      "MAILBOX_NOT_SEND_READY",
+      { resource_kind: "mailbox", mailbox: selector, candidate: safeMailboxCandidate(found) },
+      data.next_actions || [],
+    );
+  }
+  return found.mailbox_id;
+}
+
+/** A read's mailbox: the one named, else the default outbound, else the only one. */
+async function readMailbox(selector: string | undefined): Promise<string> {
+  if (selector) return namedMailbox(selector, "read");
+  const data = await listMailboxes();
+  const mailboxes = data.mailboxes || [];
+  const id = data.mailbox_settings?.default_outbound_mailbox_id;
+  if (id && mailboxes.some((m) => m.mailbox_id === id)) return id;
+  if (mailboxes.length === 1) return mailboxes[0]!.mailbox_id;
+  // local-check: sdk_normalization — the helper picks the mailbox to read from the list the gateway returned
+  throw new EmailConfigurationError(
+    mailboxes.length ? "Several mailboxes and no default: name one with { mailbox }" : "No mailbox configured for this project",
+    mailboxes.length ? "AMBIGUOUS_MAILBOX" : "DEFAULT_MAILBOX_REQUIRED",
+    { resource_kind: "mailbox", selection_purpose: "read", candidates: mailboxes.map(safeMailboxCandidate) },
+    data.next_actions || (mailboxes.length ? defaultMailboxNextActions() : createMailboxNextActions()),
+  );
+}
+
 export const email = (() => {
   let _mailboxId: string | null = null;
 
   async function _discoverMailbox(): Promise<string> {
     if (_mailboxId) return _mailboxId;
-    const res = await fetch(config.API_BASE + "/mailboxes/v1", {
-      headers: { Authorization: "Bearer " + config.SERVICE_KEY },
-    });
-    // gateway-refusal — the gateway's answer to the mailbox list, relayed as Run402ApiError
-    if (!res.ok) throw await apiErrorFromResponse(res, "Failed to discover mailbox");
-    const data = (await res.json()) as MailboxListResponse;
+    const data = await listMailboxes();
     const mailboxes = data.mailboxes || [];
     const defaultOutboundId = data.mailbox_settings?.default_outbound_mailbox_id ?? null;
     if (defaultOutboundId) {
@@ -207,7 +331,7 @@ export const email = (() => {
       return _mailboxId;
     }
 
-    const sendReady = mailboxes.filter((mailbox) => mailbox.can_send !== false && mailbox.status !== "suspended" && mailbox.status !== "tombstoned");
+    const sendReady = mailboxes.filter(canSend);
     if (sendReady.length === 0) {
       if (mailboxes.length > 0 && isProviderBlocked(mailboxes[0]!, data)) {
         // local-check: sdk_normalization — the helper reads the provider readiness the mailbox list reported
@@ -244,7 +368,7 @@ export const email = (() => {
 
   return {
     async send(opts: EmailSendOptions): Promise<EmailSendResult> {
-      const mbxId = await _discoverMailbox();
+      const mbxId = opts.mailbox ? await namedMailbox(opts.mailbox, "send") : await _discoverMailbox();
       const body: Record<string, unknown> = { to: opts.to };
       if (opts.bcc !== undefined) body.bcc = opts.bcc;
       if ("template" in opts && opts.template) {
@@ -257,6 +381,7 @@ export const email = (() => {
         if ((opts as EmailRawOptions).attachments !== undefined) body.attachments = (opts as EmailRawOptions).attachments;
       }
       if (opts.from_name) body.from_name = opts.from_name;
+      if (opts.from_address) body.from_address = opts.from_address;
       const res = await fetch(config.API_BASE + "/mailboxes/v1/" + mbxId + "/messages", {
         method: "POST",
         headers: {
@@ -268,6 +393,27 @@ export const email = (() => {
       // gateway-refusal — the gateway's answer to the send, relayed as Run402EmailPlatformError with its details and next_actions
       if (!res.ok) throw await sendFailure(res);
       return res.json() as Promise<EmailSendResult>;
+    },
+
+    /** The project's mailboxes, as the platform lists them. */
+    async listMailboxes(): Promise<EmailMailbox[]> {
+      return (await listMailboxes()).mailboxes || [];
+    },
+
+    /** One page of a mailbox's messages, newest first: `{ messages, has_more, next_cursor }`. */
+    async list(opts: EmailListOptions = {}): Promise<EmailMessagePage> {
+      const id = await readMailbox(opts.mailbox);
+      const query = new URLSearchParams();
+      if (opts.limit !== undefined) query.set("limit", String(opts.limit));
+      if (opts.after) query.set("after", opts.after);
+      if (opts.direction) query.set("direction", opts.direction);
+      return gatewayRead<EmailMessagePage>(`/mailboxes/v1/${id}/messages?${query}`, "Failed to list messages");
+    },
+
+    /** One message of a mailbox, with the messages that answer it. */
+    async get(messageId: string, opts: EmailReadOptions = {}): Promise<EmailMessage> {
+      const id = await readMailbox(opts.mailbox);
+      return gatewayRead<EmailMessage>(`/mailboxes/v1/${id}/messages/${encodeURIComponent(messageId)}`, "Failed to read message");
     },
   };
 })();

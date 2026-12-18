@@ -56,8 +56,8 @@ export {
 // docs intentionally — they exist to fail loudly, not as API.
 // eslint-disable-next-line @typescript-eslint/no-deprecated -- trap exports, as above
 export { getSession, currentUser, getCurrentUser, getServerSession } from "./auth/index.js";
-export { email, Run402EmailPlatformError } from "./email.js";
-export type { EmailAttachment, EmailSendOptions, EmailRawOptions, EmailTemplateOptions, EmailSendResult } from "./email.js";
+export { email, EmailConfigurationError, Run402EmailPlatformError } from "./email.js";
+export type { EmailAttachment, EmailSendOptions, EmailRawOptions, EmailTemplateOptions, EmailSendResult, EmailMailbox, EmailMessage, EmailMessagePage, EmailReadOptions, EmailListOptions } from "./email.js";
 export { ai } from "./ai.js";
 export type {
   GenerateImageOptions,
