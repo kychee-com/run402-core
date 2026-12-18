@@ -528,8 +528,9 @@ export const assets = {
    * `details.field === "filter_min_width"`.
    *
    * Returns the rows in the order specified by `sort`, with a `next_cursor`
-   * for keyset pagination. The cursor is opaque — pass it back as-is on the
-   * next call.
+   * for keyset pagination, `has_more` (false on the last page) and `reset`
+   * (true when the cursor sent was unusable, so this is the listing's first
+   * page again). The cursor is opaque — pass it back as-is on the next call.
    */
   async list(opts: AssetsListOptions = {}): Promise<AssetsListResult> {
     const filter = opts.filter;
@@ -574,6 +575,8 @@ export const assets = {
     const json = (await res.json()) as {
       blobs: Array<Record<string, unknown>>;
       next_cursor: string | null;
+      has_more?: boolean;
+      reset?: boolean;
     };
     return {
       blobs: json.blobs.map((row) => ({
@@ -599,6 +602,9 @@ export const assets = {
         ...listRowUrls(row),
       })),
       next_cursor: json.next_cursor,
+      // A gateway that sends neither: more is what a cursor says, and nothing restarted
+      has_more: typeof json.has_more === "boolean" ? json.has_more : json.next_cursor !== null,
+      reset: json.reset === true,
     };
   },
 
@@ -1040,4 +1046,8 @@ function listRowUrls(row: Record<string, unknown>): Partial<AssetListRow> {
 export interface AssetsListResult {
   blobs: AssetListRow[];
   next_cursor: string | null;
+  /** False on the last page. */
+  has_more: boolean;
+  /** True when the cursor sent was unusable (another sort's, or malformed): this is the listing's first page again. */
+  reset: boolean;
 }

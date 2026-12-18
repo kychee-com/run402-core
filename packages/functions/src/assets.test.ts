@@ -488,6 +488,20 @@ describe("assets.list — v1.50 sort + filter + new row fields", () => {
     assert.equal(result.next_cursor, null);
   });
 
+  it("hands back the gateway's has_more and reset, so a caller can tell the last page and a restarted listing", async () => {
+    const page = (body: Record<string, unknown>) => mock.method(globalThis, "fetch", async () =>
+      new Response(JSON.stringify({ blobs: [], ...body }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    page({ next_cursor: "C1", has_more: true, reset: false });
+    assert.deepEqual(await assets.list({}), { blobs: [], next_cursor: "C1", has_more: true, reset: false });
+    page({ next_cursor: null, has_more: false, reset: true });
+    const restarted = await assets.list({ cursor: "stale" });
+    assert.deepEqual([restarted.has_more, restarted.reset], [false, true]);
+    // a gateway that sends neither: more is what a cursor says, and nothing restarted
+    page({ next_cursor: "C2" });
+    const bare = await assets.list({});
+    assert.deepEqual([bare.has_more, bare.reset], [true, false]);
+  });
+
   it("propagates sort + filter to query params", async () => {
     await assets.list({
       sort: "createdAt:desc",

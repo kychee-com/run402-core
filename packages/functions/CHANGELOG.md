@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`assets.list` hands back `has_more` and `reset`.** The result is `{ blobs, next_cursor, has_more, reset }`, as the gateway answers: `has_more` is false on the last page, and `reset: true` says the cursor sent was unusable (issued for another sort, or malformed) and the page is the listing's first again. The helper used to drop both, so a caller paging by `next_cursor` alone could not tell a restarted listing from the next page. A gateway that sends neither gives `has_more: next_cursor !== null` and `reset: false`.
+
 ## 4.30.0 (2026-12-18)
 
 - **Read and cancel runs and jobs.** `functions.runs.get(run_id)` and `functions.runs.cancel(run_id)` (also on a handler's `ctx.functions.runs`) read and cancel a function run of the project and return its handle. The new `jobs.get(job_id)` and `jobs.cancel(job_id)` do the same for a managed job (`ManagedJob`). They need no active function run. A refusal throws `Run402FunctionRunPlatformError` (runs) or `Run402ApiError` (jobs), with the gateway's `status` and `code`.
