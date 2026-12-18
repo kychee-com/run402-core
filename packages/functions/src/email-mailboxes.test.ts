@@ -107,6 +107,17 @@ describe("email reads", () => {
     assert.deepEqual(await email.get("m 1", { mailbox: "letters" }), msg);
   });
 
+  it("reads a message's raw bytes as they were received, from the mailbox named", async () => {
+    mailboxes = [main, letters];
+    const eml = new TextEncoder().encode("From: a@example.com\r\nSubject: hi\r\n\r\nbody");
+    fakeGateway((url) => (url.endsWith("/mbx_letters/messages/m%201/raw") ? new Response(eml, { headers: { "Content-Type": "message/rfc822" } }) : undefined));
+    const raw = await email.getRaw("m 1", { mailbox: "letters" });
+    assert.ok(raw instanceof Uint8Array);
+    assert.deepEqual([...raw], [...eml]);
+    fakeGateway((url) => (url.endsWith("/raw") ? json({ code: "RESOURCE_NOT_FOUND", message: "Message not found or no raw MIME available" }, 404) : undefined));
+    await assert.rejects(email.getRaw("gone"), (err: unknown) => err instanceof Run402ApiError && err.status === 404);
+  });
+
   it("reads a suspended default mailbox: a read needs no mailbox that can send", async () => {
     mailboxes = [{ ...main, status: "suspended", can_send: false }];
     fakeGateway((url) => (url.includes("/mbx_main/messages?") ? json({ messages: [], has_more: false, next_cursor: null }) : undefined));

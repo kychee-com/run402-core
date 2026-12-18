@@ -415,6 +415,17 @@ export const email = (() => {
       const id = await readMailbox(opts.mailbox);
       return gatewayRead<EmailMessage>(`/mailboxes/v1/${id}/messages/${encodeURIComponent(messageId)}`, "Failed to read message");
     },
+
+    /** A message's raw RFC 822 bytes (`message/rfc822`), as received or sent: to keep an inbound message whole, attachments included. */
+    async getRaw(messageId: string, opts: EmailReadOptions = {}): Promise<Uint8Array> {
+      const id = await readMailbox(opts.mailbox);
+      const res = await fetch(`${config.API_BASE}/mailboxes/v1/${id}/messages/${encodeURIComponent(messageId)}/raw`, {
+        headers: { Authorization: "Bearer " + config.SERVICE_KEY },
+      });
+      // gateway-refusal — the gateway's answer to a raw message read, relayed as Run402ApiError
+      if (!res.ok) throw await apiErrorFromResponse(res, "Failed to read raw message");
+      return new Uint8Array(await res.arrayBuffer());
+    },
   };
 })();
 
