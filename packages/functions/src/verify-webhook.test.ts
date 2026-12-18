@@ -197,3 +197,28 @@ describe("verifyWebhook — implementation sanity", () => {
     assertInvalid(verifyWebhook(wrong2, body, SECRET, opts), "signature_mismatch");
   });
 });
+
+describe("verifyWebhook — a signature under another header", () => {
+  const body = '{"event":"comment","id":"c-1"}';
+  const now = () => 1_700_000_000;
+
+  it("reads the header the receiver names, in any case, with the same scheme", () => {
+    const h = new Headers({ "X-Colony-Signature-256": signBody(SECRET, now(), body) });
+    assertValid(verifyWebhook(h, body, SECRET, { header: "x-colony-signature-256", nowSeconds: now }));
+    assertValid(verifyWebhook(h, body, SECRET, { header: "X-COLONY-SIGNATURE-256", nowSeconds: now }));
+    assertValid(verifyWebhook({ "x-colony-signature-256": signBody(SECRET, now(), body) }, body, SECRET, { header: "X-Colony-Signature-256", nowSeconds: now }));
+  });
+
+  it("named, it reads that header alone: Run402's own is not taken in its place", () => {
+    const h = new Headers({ "Run402-Signature": signBody(SECRET, now(), body) });
+    assertInvalid(verifyWebhook(h, body, SECRET, { header: "x-colony-signature-256", nowSeconds: now }), "missing_signature_header");
+  });
+
+  it("a tampered body, a stale time and a wrong secret fail as they do under Run402's header", () => {
+    const h = new Headers({ "x-colony-signature-256": signBody(SECRET, now(), body) });
+    const o = { header: "x-colony-signature-256", nowSeconds: now };
+    assertInvalid(verifyWebhook(h, body.replace("c-1", "c-2"), SECRET, o), "signature_mismatch");
+    assertInvalid(verifyWebhook(h, body, "another-secret-of-32-bytes-material", o), "signature_mismatch");
+    assertInvalid(verifyWebhook(h, body, SECRET, { ...o, nowSeconds: () => now() + 301 }), "timestamp_out_of_tolerance");
+  });
+});

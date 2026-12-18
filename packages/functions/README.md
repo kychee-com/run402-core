@@ -946,6 +946,21 @@ if (run.terminal) await finishUp(run);
 await jobs.cancel(jobId); // the video job behind a file just deleted
 ```
 
+## `verifyWebhook(headers, rawBody, secret, opts?)` — check a signed webhook
+
+Run402 signs its webhooks `Run402-Signature: t=<unix>,v1=<hex>`, an HMAC-SHA256 of `${t}.${rawBody}` with your secret. `verifyWebhook` checks that signature over the exact raw body, refuses a time more than `toleranceSeconds` (300) away, accepts `previousSecret` during a rotation, and answers `{ valid: true, timestamp, secret_used }` or `{ valid: false, reason }`. Another sender that signs the same way under a header of its own is checked by naming the header: `{ header: "X-Colony-Signature-256" }`, read in any case, and then only that header.
+
+```ts
+import { verifyWebhook } from "@run402/functions";
+
+export default async (req: Request) => {
+  const rawBody = await req.text();
+  const check = verifyWebhook(req.headers, rawBody, process.env.COLONY_WEBHOOK_SECRET!, { header: "X-Colony-Signature-256" });
+  if (!check.valid) return new Response(`bad signature: ${check.reason}`, { status: 401 });
+  return new Response("ok");
+};
+```
+
 ## Scheduled functions
 
 Run402 Cloud and Run402 Core both use release manifest `functions.replace.<name>.triggers[]` entries for cron-style schedule triggers. A schedule trigger creates a durable function run, so handler code can use the same `defineFunctionRuns(...)` path for delayed work, webhook redrive, and scheduled sweeps. In Run402 Core this is a single-node gateway scheduler, not a managed distributed jobs system.

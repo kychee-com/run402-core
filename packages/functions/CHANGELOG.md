@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`verifyWebhook` checks a signature under another header.** `{ header: "X-Colony-Signature-256" }` reads the signature from that header (any case, and only that one) in the same scheme: `t=<unix>,v1=<hex>` over `${t}.${rawBody}`, HMAC-SHA256. A receiver of another sender's webhooks signed this way no longer writes its own check. Omitted, the header is `Run402-Signature`, as before.
+
 ## 4.31.0 (2026-12-18)
 
 - **`email.getRaw(message_id, { mailbox? })` reads a message's raw bytes.** The message as received or sent, RFC 822 (`message/rfc822`), as a `Uint8Array`, from the mailbox named or the one a read uses by default; a refusal throws `Run402ApiError`. A function that keeps an inbound message whole, attachments included, no longer calls the mailbox route itself.

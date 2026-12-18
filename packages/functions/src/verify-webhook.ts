@@ -18,6 +18,11 @@
  * than `toleranceSeconds` (default 300 = 5 minutes) away from the
  * current time.
  *
+ * Another sender's signature in the same scheme (`t=<unix>,v1=<hex>` over
+ * `${t}.${rawBody}`) under a header of its own is verified by naming that
+ * header: `verifyWebhook(req.headers, rawBody, secret, { header:
+ * "X-Colony-Signature-256" })`.
+ *
  * @example
  * ```ts
  * import { verifyWebhook } from "@run402/functions";
@@ -38,6 +43,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 export interface VerifyWebhookOptions {
+  /**
+   * The header carrying the signature, in any case. Default
+   * `Run402-Signature`. Named, only that header is read.
+   */
+  header?: string;
   /** Maximum age of the signed timestamp, in seconds. Default 300 (5 min). */
   toleranceSeconds?: number;
   /** Optional previous secret accepted during a 24h rotation grace window. */
@@ -81,7 +91,7 @@ export function verifyWebhook(
   const tolerance = options.toleranceSeconds ?? 300;
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
 
-  const headerValue = getHeader(headers, "run402-signature");
+  const headerValue = getHeader(headers, (options.header ?? "run402-signature").toLowerCase());
   if (headerValue === null) {
     // Header not present at all.
     return { valid: false, reason: "missing_signature_header" };
