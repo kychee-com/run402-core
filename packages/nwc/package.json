@@ -28,12 +28,12 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@noble/curves": "^2.0.1",
+    "@noble/curves": "^2.5.0",
     "@noble/hashes": "^2.0.1"
   },
   "devDependencies": {
     "@types/ws": "^8.18.1",
-    "ws": "^8.23.0"
+    "ws": "^8.23.2"
   },
   "repository": {
     "type": "git",

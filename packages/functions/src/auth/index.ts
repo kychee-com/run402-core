@@ -1200,6 +1200,9 @@ const baseAuth: AuthNamespace = {
   requireUser,
   requireRole,
   role,
+  // The namespace keeps the deprecated gate so callers get its warning and its
+  // MembershipGateNotWiredError; providing it is not a use of it.
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   requireMembership,
   requireFresh,
   fetch: authFetch,
