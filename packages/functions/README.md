@@ -383,7 +383,7 @@ const { text, transcript, reused, charged_usd_micros } = await ai.transcribe({
 //               model: "scribe_v3", duration_seconds: 14.8, segments: [{ start_seconds, end_seconds, text }] }
 ```
 
-The recording is an `audio/*` asset of at most 25,000,000 bytes and 600 seconds. It costs $0.0002 a second ($0.012 a minute) from the organization's allowance, debited before the provider is called and refunded when nothing is kept. The bytes have one transcript: calling again for them (under any key) answers `reused: true` and charges nothing; deleting the last asset holding them deletes the words. A refusal throws `Run402ApiError`: `AUDIO_TOO_LARGE`, `AUDIO_TOO_LONG` or `AUDIO_UNDECODABLE` (422), `ALLOWANCE_INSUFFICIENT` (403), `TRANSCRIPTION_IN_PROGRESS` (409, retry after `Retry-After` for the kept words), `TRANSCRIPTION_FAILED` (502), `TRANSCRIPTION_UNAVAILABLE` (503).
+The recording is an `audio/*` asset of at most 25,000,000 bytes and 600 seconds. It costs $0.0002 a second ($0.012 a minute) from the organization's allowance, debited before the provider is called and refunded when nothing is kept, except when the provider hears more than the file states and the allowance cannot pay the rest: then the stated length stays charged (403 `ALLOWANCE_INSUFFICIENT`). The bytes have one transcript: calling again for them (under any key) answers `reused: true` and charges nothing; deleting the last asset holding them deletes the words. A refusal throws `Run402ApiError`: `AUDIO_TOO_LARGE`, `AUDIO_TOO_LONG` or `AUDIO_UNDECODABLE` (422), `ALLOWANCE_INSUFFICIENT` (403), `TRANSCRIPTION_IN_PROGRESS` (409, retry after `Retry-After` for the kept words), `TRANSCRIPTION_FAILED` (502), `TRANSCRIPTION_UNAVAILABLE` (503).
 
 ## `assets.put(...)` — upload runtime assets
 
