@@ -65,6 +65,9 @@
   },
   "overrides": {
     "esbuild": "0.28.1",
-    "minimatch": "^11.0.4"
+    "minimatch": "^11.0.4",
+    "@typescript-eslint/typescript-estree": {
+      "@typescript/native": "$@typescript/native"
+    }
   }
 }
