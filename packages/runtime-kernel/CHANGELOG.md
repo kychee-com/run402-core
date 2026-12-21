@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pins `@run402/functions` 4.34.0. Its `uploadFile` waits out a project's write pause (a 503 that says to retry), and `uploads.handler` passes the gateway's `Retry-After` on.
+
 ## 0.8.29 (2026-12-09)
 
 - `CHANGELOG.md` ships in the package, and each release moves the `Unreleased` entries under that version's heading.
