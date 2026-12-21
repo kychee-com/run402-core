@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`uploadFile` waits out a deploy's write pause.** While a deploy takes its pre-migration snapshot, the gateway pauses a project's uploads for a moment and answers `503 PROJECT_WRITES_PAUSED` with `Retry-After: 1`. `uploadFile` used to reject on the first such answer, so a file opened during the pause failed. Now any call to the handler (the open, a read, fresh URLs, the completion) that answers a 503 saying to retry is sent again, with the same backoff and number of tries as a part, at least as long as the server asks. A sign to retry is a `Retry-After` header, `details.retry_after_seconds` or the code `PROJECT_WRITES_PAUSED`. A 503 with none of them still rejects at once. `uploads.handler` now passes the gateway's `Retry-After` on, and `Run402UploadError` carries it as `retryAfter`.
+
 ## 4.32.0 (2026-12-18)
 
 - **`verifyWebhook` checks a signature under another header.** `{ header: "X-Colony-Signature-256" }` reads the signature from that header (any case, and only that one) in the same scheme: `t=<unix>,v1=<hex>` over `${t}.${rawBody}`, HMAC-SHA256. A receiver of another sender's webhooks signed this way no longer writes its own check. Omitted, the header is `Run402-Signature`, as before.

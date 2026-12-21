@@ -106,13 +106,16 @@ export class Run402UploadError extends Error {
   readonly code: string;
   readonly details?: Record<string, unknown>;
   readonly next_actions?: unknown[];
-  constructor(status: number, code: string, message: string, extra: { details?: Record<string, unknown>; next_actions?: unknown[] } = {}) {
+  /** The gateway's `Retry-After` header, when it sent one: relayed by `uploads.handler`. */
+  readonly retryAfter?: string;
+  constructor(status: number, code: string, message: string, extra: { details?: Record<string, unknown>; next_actions?: unknown[]; retryAfter?: string } = {}) {
     super(message);
     this.name = "Run402UploadError";
     this.status = status;
     this.code = code;
     this.details = extra.details;
     this.next_actions = extra.next_actions;
+    this.retryAfter = extra.retryAfter;
   }
 }
 
@@ -138,7 +141,11 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<{ 
       res.status,
       String(parsed.code ?? "UPLOAD_REQUEST_FAILED"),
       String(parsed.message ?? parsed.error ?? `Upload request failed (${res.status})`),
-      { details: parsed.details as Record<string, unknown> | undefined, next_actions: parsed.next_actions as unknown[] | undefined },
+      {
+        details: parsed.details as Record<string, unknown> | undefined,
+        next_actions: parsed.next_actions as unknown[] | undefined,
+        retryAfter: res.headers.get("retry-after") ?? undefined,
+      },
     );
   }
   return { status: res.status, body: parsed as T };
@@ -245,13 +252,15 @@ export interface UploadsHandlerOptions {
   functionName?: string;
 }
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+function json(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 }
 
 function errorResponse(err: unknown): Response {
   if (err instanceof Run402UploadError) {
-    return json({ code: err.code, message: err.message, details: err.details, next_actions: err.next_actions }, err.status);
+    // A write pause's Retry-After goes on to the client (browser/upload.js waits it out).
+    const headers: Record<string, string> = err.retryAfter ? { "retry-after": err.retryAfter } : {};
+    return json({ code: err.code, message: err.message, details: err.details, next_actions: err.next_actions }, err.status, headers);
   }
   throw err;
 }

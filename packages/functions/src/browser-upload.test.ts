@@ -213,6 +213,46 @@ describe("browser/upload.js uploadFile", () => {
     }
   });
 
+  it("opens and completes through a deploy's write pause: a 503 that says to retry is tried again", async () => {
+    const w = world();
+    const e = env(1000, w);
+    const paused = (retry: Record<string, unknown>, headers: Record<string, string> = {}) => new Response(JSON.stringify({
+      code: "PROJECT_WRITES_PAUSED", message: "Deploys and uploads to this project are paused for a moment", details: retry,
+    }), { status: 503, headers: { "content-type": "application/json", ...headers } });
+    // The open is refused twice (once by the body's hint, once by the header alone), the completion once by the code alone.
+    const refusals = [
+      { on: "POST /api/uploads", res: () => paused({ retry_after_seconds: 0 }) },
+      { on: "POST /api/uploads", res: () => paused({}, { "retry-after": "0" }) },
+      { on: `POST /api/uploads/${ID}/complete`, res: () => paused({}) },
+    ];
+    const fetch = async (url: string, init: { method: string; body?: Blob | string; headers?: Record<string, string> }) => {
+      const call = `${init.method} ${url.replace("https://app.example", "")}`;
+      const i = refusals.findIndex((r) => r.on === call);
+      if (i !== -1) { w.apiCalls.push(`${call} (paused)`); return refusals.splice(i, 1)[0]!.res(); }
+      return e.fetch(url, init);
+    };
+    const asset = await uploadFile(fakeFile(1000), { ...fast, env: { ...e, fetch } });
+    assert.deepEqual(asset, { key: "k", size_bytes: 1000 });
+    assert.deepEqual(w.apiCalls, [
+      "POST /api/uploads (paused)", "POST /api/uploads (paused)", "POST /api/uploads",
+      `POST /api/uploads/${ID}/complete (paused)`, `POST /api/uploads/${ID}/complete`,
+    ]);
+  });
+
+  it("gives up on a pause that does not end, with the server's code, and never retries a 503 that does not say to", async () => {
+    const e = env(1000, world());
+    let opens = 0;
+    const stuck = { ...e, fetch: async () => { opens++; return new Response(JSON.stringify({ code: "PROJECT_WRITES_PAUSED", message: "paused", details: { retry_after_seconds: 0 } }), { status: 503 }); } };
+    await assert.rejects(uploadFile(fakeFile(1000), { ...fast, env: stuck }), (err: { code: string; status: number }) =>
+      err.code === "PROJECT_WRITES_PAUSED" && err.status === 503);
+    assert.equal(opens, 8, "eight tries, as a part gets");
+
+    opens = 0;
+    const down = { ...e, fetch: async () => { opens++; return new Response(JSON.stringify({ code: "SOMETHING_ELSE", message: "no" }), { status: 503 }); } };
+    await assert.rejects(uploadFile(fakeFile(1000), { ...fast, env: down }), (err: { code: string }) => err.code === "SOMETHING_ELSE");
+    assert.equal(opens, 1);
+  });
+
   it("rejects with the server's code", async () => {
     const e = env(1000, world());
     const refused = { ...e, fetch: async () => new Response(JSON.stringify({ code: "QUOTA_EXCEEDED", message: "over" }), { status: 403 }) };

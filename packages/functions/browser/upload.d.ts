@@ -25,7 +25,8 @@ export interface UploadOptions {
   headers?: Record<string, string>;
   /** Default `"same-origin"`. */
   credentials?: RequestCredentials;
-  /** The first retry's wait in ms, doubling up to 30 s. Default 1000. */
+  /** The first retry's wait in ms, doubling up to 30 s, for a part and for a handler call refused with a 503 that says to retry
+   *  (never shorter than the `Retry-After` it gives). Default 1000. */
   retryBaseMs?: number;
   /** The first verification poll's wait in ms. Default 2000. */
   pollMs?: number;
@@ -45,11 +46,14 @@ export interface UploadedAsset {
 /**
  * Why an upload failed. `code` is `"invalid_options"` (before any request), `"aborted"` (the signal), `"part_failed"` (a part
  * refused eight times), `"upload_failed"` (with `upload`, the server's verdict), or the handler's own code with `status`
- * (`"QUOTA_EXCEEDED"`, `"UPLOAD_REFUSED"`, `"AUTH_REQUIRED"`, …).
+ * (`"QUOTA_EXCEEDED"`, `"UPLOAD_REFUSED"`, `"AUTH_REQUIRED"`, …). A 503 that says to retry (`"PROJECT_WRITES_PAUSED"`) rejects only
+ * once eight tries have met it.
  */
 export interface UploadError extends Error {
   code?: string;
   status?: number;
+  /** The handler's `Retry-After` header, when it sent one. */
+  retry_after?: string;
   details?: Record<string, unknown>;
   next_actions?: unknown[];
   upload?: Record<string, unknown>;

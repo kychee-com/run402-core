@@ -514,7 +514,7 @@ const asset = await uploadFile(input.files[0], {
 });
 ```
 
-`uploadFile` sends 8 MiB parts four at a time (`concurrency`), retries a failed part with backoff and waits for an offline phone to come back, renews URLs that expire, and remembers the upload in IndexedDB: after a reload, picking the same file again resumes it and sends only the parts storage lacks. It computes no hash; the gateway hashes the finished file. A refusal rejects with the server's `code` and `status` (`QUOTA_EXCEEDED`, `UPLOAD_REFUSED`, `AUTH_REQUIRED`); a failed verification rejects with `code: "upload_failed"` and `.upload`.
+`uploadFile` sends 8 MiB parts four at a time (`concurrency`), retries a failed part with backoff and waits for an offline phone to come back, sends a call to the handler again when it answers a 503 that says to retry (a deploy's snapshot pauses a project's uploads for a moment; `uploads.handler` passes the gateway's `Retry-After` on), renews URLs that expire, and remembers the upload in IndexedDB: after a reload, picking the same file again resumes it and sends only the parts storage lacks. It computes no hash; the gateway hashes the finished file. A refusal rejects with the server's `code` and `status` (`QUOTA_EXCEEDED`, `UPLOAD_REFUSED`, `AUTH_REQUIRED`); a failed verification rejects with `code: "upload_failed"` and `.upload`.
 
 The same `uploadFile` runs in Node 18+, for a script that sends a file through your handler (a job that builds an export, a worker, an operator's tool). A Blob has no name, so pass `name`; give the endpoint as an absolute URL, and the headers your `identify` reads:
 

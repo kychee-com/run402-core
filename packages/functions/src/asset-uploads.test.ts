@@ -185,6 +185,20 @@ describe("uploads.handler", () => {
     assert.equal(((await big.json()) as { message: string }).message, "Too large");
   });
 
+  it("relays a write pause with the gateway's Retry-After, so the client can wait it out", async () => {
+    mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({
+      code: "PROJECT_WRITES_PAUSED", message: "paused", details: { retry_after_seconds: 1 },
+    }), { status: 503, headers: { "content-type": "application/json", "retry-after": "1" } }));
+    const res = await handle()(new Request("https://app.example/api/uploads", {
+      method: "POST", headers: { "x-member": "m1" }, body: JSON.stringify({ name: "scans.zip", size: 1, type: "application/zip" }),
+    }));
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get("retry-after"), "1");
+    const body = await res.json() as { code: string; details: { retry_after_seconds: number } };
+    assert.equal(body.code, "PROJECT_WRITES_PAUSED");
+    assert.equal(body.details.retry_after_seconds, 1);
+  });
+
   it("answers 404 when another member touches the upload", async () => {
     gateway(() => ({ status: 200, body: state({ owner: "m1" }) }));
     const res = await handle()(new Request(`https://app.example/api/uploads/${ID}`, { headers: { "x-member": "m2" } }));

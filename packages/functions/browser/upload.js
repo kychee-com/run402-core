@@ -22,6 +22,8 @@
  *   - sends up to `concurrency` parts at once (default 4), each of at most 8 MiB;
  *   - retries a failed part with backoff, and waits for the connection to come
  *     back when the phone goes offline;
+ *   - sends a call to the handler again when it answers a 503 that says to
+ *     retry (a deploy's snapshot pauses a project's uploads for a moment);
  *   - fetches fresh URLs when a batch runs out or expires;
  *   - reports `{ bytes_done, size, fraction }` after each part;
  *   - remembers the upload in IndexedDB where there is one, so when the page
@@ -99,7 +101,36 @@ function joinUrl(endpoint, suffix) {
   return endpoint.replace(/\/+$/, "") + suffix;
 }
 
+/**
+ * A call to the handler. A 503 that says to try again (a `Retry-After` header,
+ * `details.retry_after_seconds`, or `PROJECT_WRITES_PAUSED`: a deploy's
+ * snapshot holds the project's uploads for a moment) did nothing, so it is
+ * sent again with backoff, up to as many tries as a part gets.
+ */
 function api(env, method, url, body, opts) {
+  function attempt(n) {
+    checkAbort(opts.signal);
+    return apiOnce(env, method, url, body, opts).catch(function (err) {
+      var wait = retryWait(err);
+      if (wait === null || n >= MAX_PART_ATTEMPTS || (opts.signal && opts.signal.aborted)) throw err;
+      var delay = Math.min(30000, Math.max(wait, opts.retryBaseMs * Math.pow(2, n - 1)));
+      return sleep(delay, opts.signal).then(function () { return attempt(n + 1); });
+    });
+  }
+  return attempt(1);
+}
+
+/** How long a refused call asks to wait before it is sent again, in ms; null when it is not to be sent again. */
+function retryWait(err) {
+  if (!err || err.status !== 503) return null;
+  var seconds = err.details && typeof err.details.retry_after_seconds === "number" ? err.details.retry_after_seconds : Number(err.retry_after);
+  if (err.retry_after !== undefined || (err.details && err.details.retry_after_seconds !== undefined) || err.code === "PROJECT_WRITES_PAUSED") {
+    return isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
+  }
+  return null;
+}
+
+function apiOnce(env, method, url, body, opts) {
   var init = { method: method, credentials: opts.credentials || "same-origin", headers: Object.assign({}, opts.headers || {}) };
   if (body !== undefined) {
     init.headers["content-type"] = "application/json";
@@ -113,6 +144,7 @@ function api(env, method, url, body, opts) {
       if (!res.ok) {
         throw fail(parsed.code || "http_" + res.status, parsed.message || "Upload request failed (" + res.status + ")", {
           status: res.status,
+          retry_after: res.headers && res.headers.get ? (res.headers.get("retry-after") || undefined) : undefined,
           details: parsed.details,
           next_actions: parsed.next_actions,
         });
