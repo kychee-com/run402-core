@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pins `@run402/functions` 4.35.0, whose `email.send` takes `footer_policy` for one message.
+
 ## 0.8.36 (2026-12-21)
 
 - Pins `@run402/functions` 4.34.0. Its `uploadFile` waits out a project's write pause (a 503 that says to retry), and `uploads.handler` passes the gateway's `Retry-After` on.
