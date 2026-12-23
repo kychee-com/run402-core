@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **One email can go without the platform's footer.** `email.send` takes `footer_policy: "none"` (or `"run402_transparency"`), in raw and template mode, for that message alone: a mailbox that sends an agent's letters can also send what a person wrote, without "Sent by an AI agent via run402.com" under it. Omitted, the mailbox's own `footer_policy` applies. On the prototype tier `"none"` is refused with `FOOTER_POLICY_TIER_REQUIRED`.
+
 ## 4.34.0 (2026-12-21)
 
 - **`uploadFile` waits out a deploy's write pause.** While a deploy takes its pre-migration snapshot, the gateway pauses a project's uploads for a moment and answers `503 PROJECT_WRITES_PAUSED` with `Retry-After: 1`. `uploadFile` used to reject on the first such answer, so a file opened during the pause failed. Now any call to the handler (the open, a read, fresh URLs, the completion) that answers a 503 saying to retry is sent again, with the same backoff and number of tries as a part, at least as long as the server asks. A sign to retry is a `Retry-After` header, `details.retry_after_seconds` or the code `PROJECT_WRITES_PAUSED`. A 503 with none of them still rejects at once. `uploads.handler` now passes the gateway's `Retry-After` on, and `Run402UploadError` carries it as `retryAfter`.

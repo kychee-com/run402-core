@@ -25,6 +25,14 @@ interface EmailRawEnvelope {
    */
   from_address?: string;
   /**
+   * The footer under this message alone: `"none"` leaves out the platform's line
+   * "Sent by an AI agent via run402.com", for a message a person wrote;
+   * `"run402_transparency"` adds it. Omitted, the mailbox's own `footer_policy`
+   * applies. `"none"` on the prototype tier is refused
+   * (`FOOTER_POLICY_TIER_REQUIRED`), and nothing is sent.
+   */
+  footer_policy?: "run402_transparency" | "none";
+  /**
    * Files sent with the message, passed to the platform unchanged. An entry
    * naming `content_id` is an inline image, shown in the body where the html
    * says `<img src="cid:<content_id>">`. The platform owns every rule (how
@@ -62,6 +70,8 @@ export interface EmailTemplateOptions {
   mailbox?: string;
   /** The address to send as, as on {@link EmailRawOptions.from_address}. */
   from_address?: string;
+  /** This message's footer, as on {@link EmailRawOptions.footer_policy}. */
+  footer_policy?: "run402_transparency" | "none";
   subject?: never;
   html?: never;
   text?: never;
@@ -382,6 +392,7 @@ export const email = (() => {
       }
       if (opts.from_name) body.from_name = opts.from_name;
       if (opts.from_address) body.from_address = opts.from_address;
+      if (opts.footer_policy !== undefined) body.footer_policy = opts.footer_policy;
       const res = await fetch(config.API_BASE + "/mailboxes/v1/" + mbxId + "/messages", {
         method: "POST",
         headers: {

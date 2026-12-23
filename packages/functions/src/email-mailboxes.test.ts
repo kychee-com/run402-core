@@ -50,6 +50,15 @@ describe("email.send names its mailbox", () => {
     assert.equal(result.from_address, "ada@example.com");
   });
 
+  it("passes one message's footer_policy through, in raw and template mode, and none when unset", async () => {
+    mailboxes = [main, letters];
+    fakeGateway();
+    await email.send({ mailbox: "letters", to: "x@y.com", subject: "S", text: "T", footer_policy: "none" });
+    await email.send({ mailbox: "letters", to: "x@y.com", template: "notification", variables: {}, footer_policy: "run402_transparency" });
+    await email.send({ mailbox: "letters", to: "x@y.com", subject: "S", text: "T" });
+    assert.deepEqual(calls.filter((c) => c.method === "POST").map((c) => (c.body as { footer_policy?: string }).footer_policy), ["none", "run402_transparency", undefined]);
+  });
+
   it("sends from the mailbox an id names, in template mode too", async () => {
     mailboxes = [main, letters];
     fakeGateway();

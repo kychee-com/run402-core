@@ -26,6 +26,14 @@ export const named: EmailSendOptions[] = [
   { to: "user@example.com", template: "welcome", mailbox: "mbx_1" },
 ];
 
+// A send names its own footer, one of the mailbox setting's two values.
+export const footers: EmailSendOptions[] = [
+  { ...envelope, text: "Hello", footer_policy: "none" },
+  { to: "user@example.com", template: "welcome", footer_policy: "run402_transparency" },
+];
+// @ts-expect-error a footer policy is run402_transparency or none
+export const badFooter: EmailSendOptions = { ...envelope, text: "Hello", footer_policy: "off" };
+
 // A read names its mailbox and filters; a direction is one of two.
 export const page = (): Promise<EmailMessagePage> => email.list({ mailbox: "letters", limit: 200, after: "m0", direction: "inbound" });
 export const replyTo = async (): Promise<string | null | undefined> => (await email.get("m1")).in_reply_to_id;

@@ -327,6 +327,8 @@ await email.send({
 await email.send({ mailbox: "letters", from_address: "ada@example.com", to: "archive@example.org", subject: "Your records", text: "…" });
 ```
 
+**A message a person wrote.** A mailbox's `footer_policy` decides whether its mail ends "Sent by an AI agent via run402.com". `footer_policy: "none"` on a send leaves the line off that message alone, and `"run402_transparency"` adds it; omitted, the mailbox's own policy applies. On the prototype tier `"none"` is refused with `FOOTER_POLICY_TIER_REQUIRED`, and nothing is sent.
+
 **Reading mail.** `email.listMailboxes()` lists the project's mailboxes. `email.list({ mailbox?, limit?, after?, direction? })` reads one page of a mailbox's messages, newest first (`{ messages, has_more, next_cursor }`; pass `next_cursor` as `after`), `email.get(message_id, { mailbox? })` reads one message with its `replies`, and `email.getRaw(message_id, { mailbox? })` reads its raw RFC 822 bytes as a `Uint8Array`, to keep an inbound message whole, attachments included. A message carries the platform's own fields (`message_id`, `direction`, `from_address`, `to_address`, `subject`, `body_text`, `status`, `created_at`, and on an inbound one `delivered_to` and `in_reply_to_id`). With no `mailbox`, a read uses the default outbound mailbox, else the project's only one. A read never needs the mailbox to be able to send, so a suspended mailbox's mail stays readable. This is how a function reconciles replies when a `reply_received` trigger never came:
 
 ```ts
