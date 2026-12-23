@@ -1404,3 +1404,60 @@ describe("sqlBatch() — several statements in one request", () => {
     assert.equal(calls, 2);
   });
 });
+
+describe("sql({ readOnly: true }) — functions-call-deadline", () => {
+  it("adminDb().sql sends read_only: true and its params as JSON", async () => {
+    let sent: { body?: string; headers?: Record<string, string> } = {};
+    mock.method(globalThis, "fetch", async (_url: string, opts: RequestInit) => {
+      sent = { body: opts.body as string, headers: opts.headers as Record<string, string> };
+      return new Response(JSON.stringify({ rows: [{ n: 1 }] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const out = await adminDb().sql("SELECT 1 AS n", [], { readOnly: true });
+    assert.deepEqual(out.rows, [{ n: 1 }]);
+    assert.equal(sent.headers?.["Content-Type"], "application/json");
+    assert.deepEqual(JSON.parse(sent.body!), { sql: "SELECT 1 AS n", read_only: true });
+    mock.restoreAll();
+  });
+
+  it("db().sql sends read_only: true beside as_actor", async () => {
+    let body = "";
+    mock.method(globalThis, "fetch", async (_url: string, opts: RequestInit) => {
+      body = opts.body as string;
+      return new Response(JSON.stringify({ rows: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    await db().sql("SELECT * FROM pages WHERE id = $1", [7], { readOnly: true });
+    assert.deepEqual(JSON.parse(body), { sql: "SELECT * FROM pages WHERE id = $1", params: [7], as_actor: true, read_only: true });
+    mock.restoreAll();
+  });
+
+  it("sends a stalled read-only statement once more and returns the second answer", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    let count = 0;
+    mock.method(globalThis, "fetch", (_url: string, opts: RequestInit) => {
+      count++;
+      if (count === 1) {
+        return new Promise<Response>((_res, rej) => opts.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))));
+      }
+      return Promise.resolve(new Response(JSON.stringify({ rows: [{ ok: true }] }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    });
+    const pending = adminDb().sql("SELECT true AS ok", [], { readOnly: true });
+    await new Promise((r) => setImmediate(r));
+    t.mock.timers.tick(17_000);
+    const out = await pending;
+    assert.deepEqual(out.rows, [{ ok: true }]);
+    assert.equal(count, 2);
+    mock.restoreAll();
+  });
+
+  it("never sends an ordinary statement twice", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    let count = 0;
+    mock.method(globalThis, "fetch", () => {
+      count++;
+      return Promise.resolve(new Response(JSON.stringify({ rows: [] }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    });
+    await adminDb().sql("UPDATE pages SET n = n + 1");
+    assert.equal(count, 1);
+    mock.restoreAll();
+  });
+});

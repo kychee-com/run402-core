@@ -52,6 +52,7 @@
  */
 
 import { config } from "./config.js";
+import { platformFetch } from "./platform-fetch.js";
 
 export interface PushSendOptions {
   /** 1–100 characters (checked server-side). Required unless `data` is given. */
@@ -237,7 +238,7 @@ export const push = {
     if (options.data !== undefined) body.data = options.data;
     if (options.to !== undefined) body.to = { user_id: options.to.user_id };
 
-    const res = await fetch(`${config.API_BASE}/projects/v1/${encodeURIComponent(projectId)}/push/messages`, {
+    const res = await platformFetch(`${config.API_BASE}/projects/v1/${encodeURIComponent(projectId)}/push/messages`, {
       method: "POST",
       headers: {
         Authorization: "Bearer " + config.SERVICE_KEY,

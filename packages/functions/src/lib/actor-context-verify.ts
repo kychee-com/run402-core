@@ -46,6 +46,7 @@
  */
 
 import crypto from "node:crypto";
+import { platformFetch } from "../platform-fetch.js";
 
 export const ACTOR_CONTEXT_ENVELOPE_VERSION = 1 as const;
 export const ACTOR_CONTEXT_ENVELOPE_ISS = "run402-gateway";
@@ -232,7 +233,7 @@ async function fetchActorContextKeysFromGateway(): Promise<Map<string, Buffer>> 
   const serviceKey = process.env.RUN402_SERVICE_KEY;
   if (!base || !serviceKey) return map;
   const url = `${base.replace(/\/+$/, "")}/internal/v1/actor-context-keys`;
-  const res = await fetch(url, {
+  const res = await platformFetch(url, {
     method: "GET",
     headers: { Authorization: `Bearer ${serviceKey}` },
   });

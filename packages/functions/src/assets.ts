@@ -11,6 +11,7 @@
 import { apiErrorFromResponse } from "./api-error.js";
 import { config } from "./config.js";
 import { abortUpload, completeUpload, createUpload, getUpload, renewUpload } from "./asset-uploads.js";
+import { platformFetch } from "./platform-fetch.js";
 
 
 /**
@@ -494,7 +495,7 @@ export const assets = {
       headers["x-run402-asset-metadata"] = encodeMetadataHeader(opts.metadata);
     }
 
-    const res = await fetch(config.API_BASE + "/apply/v1/service-asset-put", {
+    const res = await platformFetch(config.API_BASE + "/apply/v1/service-asset-put", {
       method: "POST",
       headers,
       body: buf,
@@ -564,7 +565,7 @@ export const assets = {
       storageBase() +
       "/blobs" +
       (params.toString() ? "?" + params.toString() : "");
-    const res = await fetch(url, {
+    const res = await platformFetch(url, {
       method: "GET",
       headers: serviceKeyHeaders(),
     });
@@ -626,7 +627,7 @@ export const assets = {
       // local-check: argument — key is the call's own required argument, and it builds the request path
       throw new Error("assets.delete: key must be a non-empty string");
     }
-    const res = await fetch(
+    const res = await platformFetch(
       storageBase() + "/blob/" + key.split("/").map(encodeURIComponent).join("/"),
       {
         method: "DELETE",
@@ -696,7 +697,7 @@ export const assets = {
     if (opts.ttl_seconds !== undefined) body.ttl_seconds = opts.ttl_seconds;
     if (opts.variant !== undefined) body.variant = opts.variant;
     if (opts.index !== undefined) body.index = opts.index;
-    const res = await fetch(
+    const res = await platformFetch(
       storageBase() + "/blob/" + key.split("/").map(encodeURIComponent).join("/") + "/sign",
       {
         method: "POST",
@@ -748,7 +749,7 @@ export const assets = {
     }
     const body: Record<string, unknown> = { items };
     if (opts.ttl_seconds !== undefined) body.ttl_seconds = opts.ttl_seconds;
-    const res = await fetch(storageBase() + "/blobs/sign", {
+    const res = await platformFetch(storageBase() + "/blobs/sign", {
       method: "POST",
       headers: { ...serviceKeyHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify(body),

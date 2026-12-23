@@ -41,6 +41,7 @@
 import { config } from "./config.js";
 import { DATA_PLANE_ACTOR_TOKEN_HEADER, readHeader } from "./lib/project-jwt-keys.js";
 import { currentAppRepoPins, getCurrentContext, type AppRepoPinSlot } from "./runtime-context.js";
+import { platformFetch } from "./platform-fetch.js";
 
 // ---------------------------------------------------------------------------
 // Wire types
@@ -387,7 +388,7 @@ async function send(
   const headers: Record<string, string> = { Authorization: "Bearer " + config.SERVICE_KEY };
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   if (opts.actorToken) headers[DATA_PLANE_ACTOR_TOKEN_HEADER] = opts.actorToken;
-  return fetch(config.API_BASE + path, {
+  return platformFetch(config.API_BASE + path, {
     method,
     headers,
     ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),

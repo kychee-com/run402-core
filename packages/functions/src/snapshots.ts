@@ -17,6 +17,7 @@
  */
 
 import { config } from "./config.js";
+import { platformFetch } from "./platform-fetch.js";
 
 export type SnapshotKind = "manual" | "pre_migration" | "pre_restore" | "scheduled";
 export type SnapshotMetadata = Record<string, string | number | boolean | string[]>;
@@ -238,7 +239,7 @@ function looksLikeMissingRoute(status: number, body: unknown): boolean {
 }
 
 async function request<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
-  const res = await fetch(config.API_BASE + path, {
+  const res = await platformFetch(config.API_BASE + path, {
     method,
     headers: {
       Authorization: "Bearer " + config.SERVICE_KEY,

@@ -1,6 +1,7 @@
 import { config } from "./config.js";
 import { DATA_PLANE_ACTOR_TOKEN_HEADER, forwardedActorAuthorization } from "./lib/project-jwt-keys.js";
 import { getCurrentContext } from "./runtime-context.js";
+import { platformFetch } from "./platform-fetch.js";
 
 /** The client-facing header that names a request's current group (`group_owns_rows`). */
 const GROUP_HEADER = "Run402-Group";
@@ -372,7 +373,7 @@ export class QueryBuilder {
     // bound it so a genuinely-missing table still errors in reasonable time.
     const deadline = Date.now() + 20_000;
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch(url, { method: this.#method, headers, body });
+      const res = await platformFetch(url, { method: this.#method, headers, body });
       if (res.ok) {
         return (await res.json()) as Record<string, unknown>[];
       }
@@ -462,11 +463,13 @@ function bareBearer(authorization: string | undefined): string | undefined {
  */
 async function requestSql<T = AdminSqlResult>(
   serviceKey: string,
-  init: { headers?: Record<string, string>; contentType: string; body: string; batch?: boolean },
+  init: { headers?: Record<string, string>; contentType: string; body: string; batch?: boolean; readOnly?: boolean },
 ): Promise<T> {
   const listKey = init.batch ? "results" : "rows";
   const url = `${config.API_BASE}/projects/v1/${config.PROJECT_ID}/sql${init.batch ? "/batch" : ""}`;
-  const send = (connectionWaitMs: number) => fetch(url, {
+  // A read-only statement cannot change anything and the gateway stops it at
+  // 15 s, so no answer by READ_ONLY_STALL_MS is a stall: send it once more.
+  const send = (connectionWaitMs: number) => platformFetch(url, {
     method: "POST",
     headers: {
       ...functionClientHeader(),
@@ -476,7 +479,7 @@ async function requestSql<T = AdminSqlResult>(
       [CONNECTION_WAIT_HEADER]: String(connectionWaitMs),
     },
     body: init.body,
-  });
+  }, init.readOnly ? { stallMs: READ_ONLY_STALL_MS } : undefined);
   // Both SQL clients wait out a retryable refusal (503 PROJECT_DATABASE_BUSY:
   // no database connection in time) within the budget, then surface it. A
   // snapshot or a deploy never pauses a SQL call.
@@ -566,7 +569,7 @@ interface CallerDbClient {
    * Needs `RUN402_SERVICE_KEY` in the function's environment (the gateway
    * injects it); without it this throws before any request.
    */
-  sql(query: string, params?: unknown[]): Promise<AdminSqlResult>;
+  sql(query: string, params?: unknown[], opts?: SqlOptions): Promise<AdminSqlResult>;
   /**
    * Run several statements as the request's end user in ONE request, one
    * database connection and one actor transaction: the reads of a screen
@@ -657,7 +660,7 @@ export function db(reqOrOpts?: Request | DbOptions): CallerDbClient {
         ...(group !== undefined ? { headers: { [GROUP_HEADER]: group } } : {}),
       });
     },
-    sql(query: string, params?: unknown[]): Promise<AdminSqlResult> {
+    sql(query: string, params?: unknown[], opts?: SqlOptions): Promise<AdminSqlResult> {
       if (!config.SERVICE_KEY) {
         // local-check: local_state — RUN402_SERVICE_KEY is the function's own environment
         throw new Error(
@@ -675,7 +678,9 @@ export function db(reqOrOpts?: Request | DbOptions): CallerDbClient {
           params: Array.isArray(params) ? params : [],
           as_actor: true,
           ...(group !== undefined ? { group } : {}),
+          ...(opts?.readOnly === true ? { read_only: true } : {}),
         }),
+        readOnly: opts?.readOnly === true,
       });
     },
     sqlBatch(statements: SqlBatchStatement[], opts?: SqlBatchOptions): Promise<SqlBatchResult> {
@@ -759,6 +764,23 @@ export interface SqlBatchResult {
  * (docs/style.md snake_case), not a camelCase SDK projection. Do not declare
  * this type as a bare row array; it does not match the runtime response shape.
  */
+/**
+ * How a SQL call runs.
+ *
+ * `readOnly: true` runs the statement in a `READ ONLY` transaction: the
+ * database refuses any write in it (`403 DATABASE_READ_ONLY`), and the
+ * gateway stops it after 15 seconds instead of 300. Because it can change
+ * nothing, a read-only call that has had no answer for 17 seconds (a stalled
+ * connection, never a slow query) is sent once more, on a new connection.
+ * Mark the reads a page waits on.
+ */
+export interface SqlOptions {
+  readOnly?: boolean;
+}
+
+/** No answer to a read-only statement by now is a stall: the gateway stops one at 15 s. */
+export const READ_ONLY_STALL_MS = 17_000;
+
 export interface AdminSqlResult {
   status: string;
   /** The project's backing schema slot (e.g. "p0005"). */
@@ -820,7 +842,7 @@ interface AdminDbClient {
    * parameter binding, so `$1` placeholders fail server-side — pass a
    * non-empty array whenever the query uses placeholders.
    */
-  sql(query: string, params?: unknown[]): Promise<AdminSqlResult>;
+  sql(query: string, params?: unknown[], opts?: SqlOptions): Promise<AdminSqlResult>;
   /**
    * Run several statements in ONE request and one database connection
    * (`POST /projects/v1/:project_id/sql/batch`), always BYPASSRLS. For
@@ -962,8 +984,15 @@ export function adminDb(): AdminDbClient {
         headers: functionClientHeader(),
       });
     },
-    sql(query: string, params?: unknown[]): Promise<AdminSqlResult> {
+    sql(query: string, params?: unknown[], opts?: SqlOptions): Promise<AdminSqlResult> {
       const hasParams = Array.isArray(params) && params.length > 0;
+      if (opts?.readOnly === true) {
+        return requestSql(serviceKey, {
+          contentType: "application/json",
+          body: JSON.stringify({ sql: query, ...(hasParams ? { params } : {}), read_only: true }),
+          readOnly: true,
+        });
+      }
       return requestSql(serviceKey, {
         contentType: hasParams ? "application/json" : "text/plain",
         body: hasParams ? JSON.stringify({ sql: query, params }) : query,

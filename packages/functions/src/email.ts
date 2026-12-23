@@ -1,5 +1,6 @@
 import { apiErrorFromResponse } from "./api-error.js";
 import { config } from "./config.js";
+import { platformFetch } from "./platform-fetch.js";
 
 interface EmailRawEnvelope {
   to: string;
@@ -256,7 +257,7 @@ function canSend(mailbox: MailboxSummary): boolean {
 }
 
 async function gatewayRead<T>(path: string, what: string): Promise<T> {
-  const res = await fetch(config.API_BASE + path, { headers: { Authorization: "Bearer " + config.SERVICE_KEY } });
+  const res = await platformFetch(config.API_BASE + path, { headers: { Authorization: "Bearer " + config.SERVICE_KEY } });
   // gateway-refusal — the gateway's answer to a mailbox read, relayed as Run402ApiError
   if (!res.ok) throw await apiErrorFromResponse(res, what);
   return (await res.json()) as T;
@@ -393,7 +394,7 @@ export const email = (() => {
       if (opts.from_name) body.from_name = opts.from_name;
       if (opts.from_address) body.from_address = opts.from_address;
       if (opts.footer_policy !== undefined) body.footer_policy = opts.footer_policy;
-      const res = await fetch(config.API_BASE + "/mailboxes/v1/" + mbxId + "/messages", {
+      const res = await platformFetch(config.API_BASE + "/mailboxes/v1/" + mbxId + "/messages", {
         method: "POST",
         headers: {
           Authorization: "Bearer " + config.SERVICE_KEY,
@@ -430,7 +431,7 @@ export const email = (() => {
     /** A message's raw RFC 822 bytes (`message/rfc822`), as received or sent: to keep an inbound message whole, attachments included. */
     async getRaw(messageId: string, opts: EmailReadOptions = {}): Promise<Uint8Array> {
       const id = await readMailbox(opts.mailbox);
-      const res = await fetch(`${config.API_BASE}/mailboxes/v1/${id}/messages/${encodeURIComponent(messageId)}/raw`, {
+      const res = await platformFetch(`${config.API_BASE}/mailboxes/v1/${id}/messages/${encodeURIComponent(messageId)}/raw`, {
         headers: { Authorization: "Bearer " + config.SERVICE_KEY },
       });
       // gateway-refusal — the gateway's answer to a raw message read, relayed as Run402ApiError

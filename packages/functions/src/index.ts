@@ -1,5 +1,7 @@
 export { db, adminDb, QueryBuilder, R402DbError } from "./db.js";
 export { Run402ApiError } from "./api-error.js";
+export { Run402CallTimeoutError } from "./platform-fetch.js";
+export type { CallTimeoutReason } from "./platform-fetch.js";
 export type {
   R402DbErrorCode,
   AdminSqlResult,
@@ -8,6 +10,7 @@ export type {
   SqlBatchOptions,
   SqlBatchStatementResult,
   SqlBatchResult,
+  SqlOptions,
 } from "./db.js";
 // eslint-disable-next-line @typescript-eslint/no-deprecated -- trap exports: they throw R402_AUTH_UNKNOWN_EXPORT with a fix-it
 export { getUser, getUserId, getRole } from "./auth.js";

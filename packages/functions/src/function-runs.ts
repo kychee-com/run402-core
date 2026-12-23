@@ -4,6 +4,7 @@ import {
   Run402OutsideRequestContextError,
   type RunRequestContext,
 } from "./runtime-context.js";
+import { platformFetch } from "./platform-fetch.js";
 
 export type FunctionRunStatus =
   | "scheduled"
@@ -385,7 +386,7 @@ async function createFunctionRun<Payload extends Record<string, unknown> = Recor
   if (parentRunId) headers["X-Run402-Parent-Run-Id"] = parentRunId;
   if (parentAttemptId) headers["X-Run402-Parent-Attempt-Id"] = parentAttemptId;
 
-  const res = await fetch(
+  const res = await platformFetch(
     `${config.API_BASE}/functions/v1/${encodeURIComponent(functionName)}/runs`,
     {
       method: "POST",
@@ -415,7 +416,7 @@ async function runRequest(runId: string, action?: "cancel"): Promise<FunctionRun
     throw new Run402FunctionRunInputError("runId is required", "runId");
   }
   const label = action ? "Function run cancel" : "Function run read";
-  const res = await fetch(`${config.API_BASE}/functions/v1/runs/${encodeURIComponent(runId)}${action ? "/cancel" : ""}`, {
+  const res = await platformFetch(`${config.API_BASE}/functions/v1/runs/${encodeURIComponent(runId)}${action ? "/cancel" : ""}`, {
     method: action ? "POST" : "GET",
     headers: { Authorization: `Bearer ${config.SERVICE_KEY}` },
   });

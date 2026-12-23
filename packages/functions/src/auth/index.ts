@@ -108,6 +108,7 @@ import {
   refreshForUnknownKid,
   unverifiedKidFromToken,
 } from "../lib/project-jwt-keys.js";
+import { platformFetch } from "../platform-fetch.js";
 // ---------------------------------------------------------------------------
 // Identity & authorization helpers
 // ---------------------------------------------------------------------------
@@ -683,7 +684,7 @@ function invalidCredentials(): InvalidCredentialsError {
 async function endResponse(): Promise<Response> {
   const ctx = requireActiveContext("auth.sessions.endResponse");
   const origin = `https://${ctx.host}`;
-  const res = await fetch(`${origin}/auth/v1/sessions/end`, {
+  const res = await platformFetch(`${origin}/auth/v1/sessions/end`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     redirect: "manual",
@@ -743,7 +744,7 @@ async function getSecurity(): Promise<AccountSecurity | null> {
   const originQuery = ctx.releaseId === "dev" ? "" : `?app_origin=${encodeURIComponent(`https://${ctx.host}`)}`;
   let res: Response;
   try {
-    res = await fetch(
+    res = await platformFetch(
       `${config.API_BASE}/auth/v1/account/security${originQuery}`,
       {
         headers: {
@@ -816,7 +817,7 @@ async function accountAdvancedFetch(
   // Gateway directly (config.API_BASE), NOT the tenant subdomain (ctx.host) —
   // the /auth/v1/account/* routes live on the gateway and a Lambda-to-subdomain
   // round-trip via CloudFront does not reach them (see getSecurity).
-  const res = await fetch(`${config.API_BASE}${path}`, {
+  const res = await platformFetch(`${config.API_BASE}${path}`, {
     method: init.method,
     headers: {
       apikey: config.ANON_KEY ?? "",

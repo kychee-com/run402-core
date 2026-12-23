@@ -110,6 +110,10 @@ export interface RunRequestContext {
    *  it, and a failure of this request is then test traffic in the error
    *  rollup. Absent outside the wrapper. */
   testTraffic?: { value: boolean };
+  /** When the function will be stopped, in epoch ms (the bundled entry
+   *  wrapper reads it from the Lambda context). Every platform call gives up
+   *  one second before it (`platformFetch`). Absent when unknown. */
+  deadlineAt?: number | null;
 }
 
 /** The shared ALS instance. Modules in @run402/functions read from

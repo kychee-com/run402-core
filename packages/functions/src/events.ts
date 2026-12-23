@@ -47,6 +47,7 @@
  */
 
 import { config } from "./config.js";
+import { platformFetch } from "./platform-fetch.js";
 
 /** How significant an event is, ascending. */
 export type EventSeverity = "info" | "notice" | "warn" | "critical";
@@ -236,7 +237,7 @@ export const events = {
     if (opts?.idempotencyKey !== undefined) body.idempotency_key = opts.idempotencyKey;
     if (opts?.severity !== undefined) body.severity = opts.severity;
 
-    const res = await fetch(
+    const res = await platformFetch(
       `${config.API_BASE}/projects/v1/${config.PROJECT_ID}/events`,
       {
         method: "POST",

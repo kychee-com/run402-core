@@ -29,6 +29,7 @@
 
 import { createPublicKey } from "node:crypto";
 import type { VerificationKey } from "./jwt.js";
+import { platformFetch } from "../platform-fetch.js";
 
 interface ServedJwk {
   kty?: string;
@@ -191,7 +192,7 @@ async function fetchKeysFromGateway(): Promise<VerificationKey[]> {
   const serviceKey = process.env.RUN402_SERVICE_KEY;
   if (!base || !serviceKey) return [];
   const url = `${base.replace(/\/+$/, "")}/internal/v1/project-jwt-keys`;
-  const res = await fetch(url, {
+  const res = await platformFetch(url, {
     method: "GET",
     headers: { Authorization: `Bearer ${serviceKey}` },
   });

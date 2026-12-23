@@ -1,5 +1,6 @@
 import { apiErrorFromResponse } from "./api-error.js";
 import { config } from "./config.js";
+import { platformFetch } from "./platform-fetch.js";
 
 export interface TranslateOptions {
   from?: string;
@@ -78,7 +79,7 @@ export const ai = {
     const body: Record<string, string> = { text, to };
     if (opts?.from) body.from = opts.from;
     if (opts?.context) body.context = opts.context;
-    const res = await fetch(config.API_BASE + "/ai/v1/translate", {
+    const res = await platformFetch(config.API_BASE + "/ai/v1/translate", {
       method: "POST",
       headers: {
         Authorization: "Bearer " + config.SERVICE_KEY,
@@ -94,7 +95,7 @@ export const ai = {
   },
 
   async moderate(text: string): Promise<ModerateResult> {
-    const res = await fetch(config.API_BASE + "/ai/v1/moderate", {
+    const res = await platformFetch(config.API_BASE + "/ai/v1/moderate", {
       method: "POST",
       headers: {
         Authorization: "Bearer " + config.SERVICE_KEY,
@@ -121,7 +122,7 @@ export const ai = {
     }
     const body: Record<string, unknown> = { key: options.key };
     if (options.languages !== undefined) body.languages = options.languages;
-    const res = await fetch(config.API_BASE + "/projects/v1/" + encodeURIComponent(config.PROJECT_ID) + "/ai/transcribe", {
+    const res = await platformFetch(config.API_BASE + "/projects/v1/" + encodeURIComponent(config.PROJECT_ID) + "/ai/transcribe", {
       method: "POST",
       headers: {
         Authorization: "Bearer " + config.SERVICE_KEY,
@@ -147,7 +148,7 @@ export const ai = {
     }
     const aspect = options.aspect ?? "square";
 
-    const res = await fetch(config.API_BASE + "/generate-image/v1", {
+    const res = await platformFetch(config.API_BASE + "/generate-image/v1", {
       method: "POST",
       headers: {
         Authorization: "Bearer " + config.SERVICE_KEY,

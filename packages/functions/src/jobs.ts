@@ -1,5 +1,6 @@
 import { apiErrorFromResponse } from "./api-error.js";
 import { config } from "./config.js";
+import { platformFetch } from "./platform-fetch.js";
 
 /** A managed job of this project, as `GET /jobs/v1/:job_id` answers it. */
 export interface ManagedJob {
@@ -22,7 +23,7 @@ async function jobRequest(jobId: string, method: "GET" | "DELETE"): Promise<Mana
     // local-check: argument — the job id is a required argument of the call
     throw new TypeError("jobs: jobId is required");
   }
-  const res = await fetch(`${config.API_BASE}/jobs/v1/${encodeURIComponent(jobId)}`, {
+  const res = await platformFetch(`${config.API_BASE}/jobs/v1/${encodeURIComponent(jobId)}`, {
     method,
     headers: { Authorization: `Bearer ${config.SERVICE_KEY}` },
   });
