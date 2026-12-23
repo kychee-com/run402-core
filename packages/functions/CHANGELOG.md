@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.35.0 (2026-12-23)
+
 - **One email can go without the platform's footer.** `email.send` takes `footer_policy: "none"` (or `"run402_transparency"`), in raw and template mode, for that message alone: a mailbox that sends an agent's letters can also send what a person wrote, without "Sent by an AI agent via run402.com" under it. Omitted, the mailbox's own `footer_policy` applies. On the prototype tier `"none"` is refused with `FOOTER_POLICY_TIER_REQUIRED`.
 
 ## 4.34.0 (2026-12-21)
