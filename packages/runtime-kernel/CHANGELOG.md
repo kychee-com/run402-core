@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.37 (2026-12-23)
+
 - Pins `@run402/functions` 4.35.0, whose `email.send` takes `footer_policy` for one message.
 
 ## 0.8.36 (2026-12-21)
