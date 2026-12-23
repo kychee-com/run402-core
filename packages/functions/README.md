@@ -358,9 +358,8 @@ satisfies a check for `amr: ["passkey"]`.
 ## `ai.translate` / `ai.moderate` / `ai.generateImage` / `ai.transcribe`
 
 ```ts
-const { text, from } = await ai.translate("Hello world", {
-  to: "es",
-  context: "marketing tagline",
+const { text, from } = await ai.translate("Hello world", "es", {
+  context: "marketing tagline", // optional, as is `from`
 });
 
 const { flagged, categories } = await ai.moderate("Some user-generated text");

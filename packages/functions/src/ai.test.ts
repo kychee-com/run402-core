@@ -1,5 +1,6 @@
 import { beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 mock.module("./config.js", {
   namedExports: {
@@ -29,6 +30,13 @@ describe("ai.translate", () => {
         headers: { "Content-Type": "application/json" },
       });
     });
+  });
+
+  it("is called in the README as it is defined: the text, the language, then the options", () => {
+    const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+    const calls = [...readme.matchAll(/ai\.translate\(\s*"[^"]*",\s*(\S)/g)].map((m) => m[1]);
+    assert.ok(calls.length > 0, "the README shows a call");
+    assert.deepEqual(calls.filter((c) => c !== '"'), [], "the second argument is the language, never an object");
   });
 
   it("posts to /ai/v1/translate with service credentials", async () => {
