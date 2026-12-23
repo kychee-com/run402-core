@@ -111,6 +111,10 @@ jobs:
             echo "Package version already committed; lockfile sync skipped."
           else
             npm install --package-lock-only
+            # A lockfile `npm ci` refuses stops the release here, before
+            # anything is published. Read by the npm that CI's Node 22 ships,
+            # which can refuse what this runner's newer one wrote.
+            npx --yes npm@10 ci --dry-run --ignore-scripts >/dev/null
           fi
 
       - name: Tarball smoke test
