@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.37.0 (2026-12-23)
+
 - **`sqlBatch(statements, { readOnly: true })` on `adminDb()` and `db()`.** Every transaction of the batch runs `READ ONLY` (`read_only: true` on `/sql/batch`): a write in it answers `DATABASE_READ_ONLY`, and the gateway stops the batch after 15 seconds. Like a read-only `sql()`, a read-only batch with no answer after 17 seconds is sent once more on a new connection. Needs a gateway that accepts `read_only` on a batch (from 23 Dec 2026; an older one answers 400).
 
 ## 4.36.0 (2026-12-23)
