@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.39 (2026-12-23)
+
 - Pins `@run402/functions` 4.37.0: `sqlBatch(…, { readOnly: true })`.
 
 ## 0.8.38 (2026-12-23)
