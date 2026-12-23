@@ -1,7 +1,7 @@
 {
   "owner": "core",
   "repository": "kychee-com/run402-core",
-  "revision": "0b3b512a39445ec7396b06cc3382c041e48e68e3",
+  "revision": "9e5066869d3c81df2a763ed42f870264757a3a28",
   "sources": [
     {
       "source": "packages/functions/src/auth/errors.ts",
@@ -30,7 +30,7 @@
     },
     {
       "source": "packages/functions/src/auth/index.ts",
-      "sourceDigest": "2958b76f502618a840db65c87e784949fcf67be68e7ef8567d0b9e314daf050a",
+      "sourceDigest": "8d8e99b908c1b8f9feea697751d83b9d557765a3c70a2302dcf62693ab6f3741",
       "codes": [
         "R402_AUTH_FRESHNESS_REQUIRED"
       ]
@@ -45,7 +45,7 @@
     },
     {
       "source": "packages/functions/src/db.ts",
-      "sourceDigest": "c6ba6430ecccf27ba71cbd0eab40f5ed6dccce54c7710470079c91f6a590b414",
+      "sourceDigest": "260c0173e69810e423509771d495b027b7abbc1652acd4865b33ebeefd7ccd0a",
       "codes": [
         "R402_DB_QUERY_ERROR",
         "R402_DB_SQL_ERROR",
@@ -54,7 +54,7 @@
     },
     {
       "source": "packages/functions/src/function-runs.ts",
-      "sourceDigest": "b73b94e3bf5cc94cf56177412ae4285c9661ecee19ba6f0ac4108f527ea64e6c",
+      "sourceDigest": "89e35d466ace12acf5974c6af5488a5b3fefe46563fb9ee02e21abbfc8016eba",
       "codes": [
         "R402_FUNCTION_RUN_INVALID_INPUT",
         "R402_FUNCTION_RUN_MISSING_CONTEXT"
@@ -72,8 +72,15 @@
       ]
     },
     {
+      "source": "packages/functions/src/platform-fetch.ts",
+      "sourceDigest": "ed7ee8e4c9868ac9e59c18aa6d5a6e56575d6b92d849b20a59dce10ae91dd292",
+      "codes": [
+        "R402_CALL_TIMEOUT"
+      ]
+    },
+    {
       "source": "packages/functions/src/runtime-context.ts",
-      "sourceDigest": "59ef286374c90ce06387201665229a7eba35bba6d8c81e8832e9b0def2b829d6",
+      "sourceDigest": "e6e14b43e791f242a24aef7ec7eedfc7ee255c10c4c80df2aea118ee95c47f12",
       "codes": [
         "R402_AUTH_ACTOR_HEADER_SPOOF",
         "R402_SDK_OUTSIDE_REQUEST_CONTEXT"
