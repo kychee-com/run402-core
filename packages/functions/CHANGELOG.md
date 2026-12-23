@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`sqlBatch(statements, { readOnly: true })` on `adminDb()` and `db()`.** Every transaction of the batch runs `READ ONLY` (`read_only: true` on `/sql/batch`): a write in it answers `DATABASE_READ_ONLY`, and the gateway stops the batch after 15 seconds. Like a read-only `sql()`, a read-only batch with no answer after 17 seconds is sent once more on a new connection. Needs a gateway that accepts `read_only` on a batch (from 23 Dec 2026; an older one answers 400).
+
 ## 4.36.0 (2026-12-23)
 
 - **No platform call outlives the function.** Every call the package makes to the platform gives up one second before Lambda would stop the function and throws `Run402CallTimeoutError` (`code: "R402_CALL_TIMEOUT"`) naming the call (`POST /projects/v1/prj_…/sql`), how long it waited and how many times it was sent. A call that never answered used to wait out the whole function, which then died with only "Task timed out" to say why. Needs a function deployed by a gateway that passes the deadline (from 23 Dec 2026); elsewhere calls behave as before.

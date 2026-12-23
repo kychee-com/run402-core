@@ -519,6 +519,7 @@ function sqlBatchBody(
     statements: statements.map((st) => ({ sql: st.sql, ...(Array.isArray(st.params) ? { params: st.params } : {}) })),
     transaction,
     ...actor,
+    ...(opts?.readOnly === true ? { read_only: true } : {}),
   });
 }
 
@@ -698,6 +699,7 @@ export function db(reqOrOpts?: Request | DbOptions): CallerDbClient {
         contentType: "application/json",
         batch: true,
         body: sqlBatchBody("db().sqlBatch()", statements, opts, { as_actor: true, ...(group !== undefined ? { group } : {}) }),
+        readOnly: opts?.readOnly === true,
       });
     },
   };
@@ -717,6 +719,14 @@ export interface SqlBatchOptions {
    * statements still run.
    */
   transaction?: "all" | "each";
+  /**
+   * Run every transaction of the batch `READ ONLY`: the database refuses a
+   * write in it (`DATABASE_READ_ONLY`), and the gateway stops the batch at
+   * 15 s. Since it can change nothing, a batch with no answer after
+   * {@link READ_ONLY_STALL_MS} is sent once more, as `sql()` does for a
+   * `readOnly` statement.
+   */
+  readOnly?: boolean;
 }
 
 /** One statement's outcome, at its `index` in the batch. */
@@ -1003,6 +1013,7 @@ export function adminDb(): AdminDbClient {
         contentType: "application/json",
         batch: true,
         body: sqlBatchBody("adminDb().sqlBatch()", statements, opts, {}),
+        readOnly: opts?.readOnly === true,
       });
     },
   };

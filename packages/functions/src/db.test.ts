@@ -1461,3 +1461,45 @@ describe("sql({ readOnly: true }) — functions-call-deadline", () => {
     mock.restoreAll();
   });
 });
+
+describe("sqlBatch({ readOnly: true }) — functions-call-deadline", () => {
+  const batchAnswer = () => new Response(JSON.stringify({ status: "ok", schema: "p0001", transaction: "each", results: [{ index: 0, status: "ok", command: "SELECT", rows: [{ n: 1 }], row_count: 1, fields: [] }], warnings: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+
+  it("adminDb().sqlBatch and db().sqlBatch send read_only: true", async () => {
+    const bodies: unknown[] = [];
+    mock.method(globalThis, "fetch", async (_url: string, opts: RequestInit) => {
+      bodies.push(JSON.parse(opts.body as string));
+      return batchAnswer();
+    });
+    await adminDb().sqlBatch([{ sql: "SELECT 1 AS n" }], { transaction: "each", readOnly: true });
+    await db().sqlBatch([{ sql: "SELECT 1 AS n" }], { readOnly: true });
+    await adminDb().sqlBatch([{ sql: "SELECT 1 AS n" }]);
+    assert.deepEqual(bodies[0], { statements: [{ sql: "SELECT 1 AS n" }], transaction: "each", read_only: true });
+    assert.deepEqual(bodies[1], { statements: [{ sql: "SELECT 1 AS n" }], transaction: "all", as_actor: true, read_only: true });
+    assert.equal("read_only" in (bodies[2] as object), false, "no flag unless asked");
+    mock.restoreAll();
+  });
+
+  it("sends a stalled read-only batch once more; an ordinary batch is never sent twice", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    let count = 0;
+    mock.method(globalThis, "fetch", (_url: string, opts: RequestInit) => {
+      count++;
+      if (count === 1) {
+        return new Promise<Response>((_res, rej) => opts.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))));
+      }
+      return Promise.resolve(batchAnswer());
+    });
+    const pending = adminDb().sqlBatch([{ sql: "SELECT 1 AS n" }], { readOnly: true });
+    await new Promise((r) => setImmediate(r));
+    t.mock.timers.tick(17_000);
+    const out = await pending;
+    assert.equal(out.results.length, 1);
+    assert.equal(count, 2);
+
+    count = 10;
+    await adminDb().sqlBatch([{ sql: "UPDATE pages SET n = 1" }]);
+    assert.equal(count, 11);
+    mock.restoreAll();
+  });
+});
