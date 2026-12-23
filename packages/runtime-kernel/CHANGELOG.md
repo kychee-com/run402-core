@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pins `@run402/functions` 4.36.0: every platform call has a deadline, and `sql(…, { readOnly: true })`.
+
 ## 0.8.37 (2026-12-23)
 
 - Pins `@run402/functions` 4.35.0, whose `email.send` takes `footer_policy` for one message.
