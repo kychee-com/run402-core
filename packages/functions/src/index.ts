@@ -188,6 +188,7 @@ export type {
   FunctionRunHandlers,
   FunctionRunPayloadParser,
   FunctionRunPayloadValidator,
+  FunctionRunPriority,
   FunctionRunRetryPolicy,
   FunctionRunSafePayloadParser,
   FunctionRunSource,
