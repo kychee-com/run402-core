@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 4.38.0 (2026-12-24)
+
 - **A run nobody is waiting for can step aside.** `functions.runs.create` takes `priority: "background"`: while the project has a normal run due, its background runs wait, so a batch queued all at once no longer holds up the run a person is waiting for. Omitted, a run is `"normal"`, as before. The run's handle says which it is (`priority`). Priority orders runs only within one project, never stops a run under way, and promises no start time; give a run that is useless late an `expiresAt`. Needs a gateway that knows it (from 24 Dec 2026); an older one runs every run as normal.
 
 ## 4.37.0 (2026-12-23)
