@@ -12,6 +12,11 @@ export type CoreFunctionRunStatus =
   | "cancelled"
   | "expired";
 
+/** A `background` run waits while its project has a `normal` run due. */
+export type CoreFunctionRunPriority = "normal" | "background";
+
+const FUNCTION_RUN_PRIORITIES: readonly CoreFunctionRunPriority[] = ["normal", "background"];
+
 export interface CoreFunctionRunCreateInput {
   event_type: string;
   payload?: Record<string, unknown>;
@@ -20,6 +25,8 @@ export interface CoreFunctionRunCreateInput {
   delay_seconds?: number;
   expires_at?: string;
   retry?: Record<string, unknown>;
+  /** `normal` when omitted. */
+  priority?: CoreFunctionRunPriority;
 }
 
 export interface CoreFunctionRunCreateOptions {
@@ -42,6 +49,7 @@ export interface CoreFunctionRunPublicResponse {
   event_type: string;
   status: CoreFunctionRunStatus;
   terminal: boolean;
+  priority: CoreFunctionRunPriority;
   generation: number;
   run_at: string;
   expires_at?: string;
@@ -86,6 +94,7 @@ export interface CoreFunctionRunRow {
   source?: Record<string, unknown> | null;
   retry_policy?: Record<string, unknown> | null;
   status: CoreFunctionRunStatus;
+  priority: CoreFunctionRunPriority;
   generation: number | string;
   run_at: Date | string;
   expires_at?: Date | string | null;
@@ -321,6 +330,7 @@ export function serializeCoreFunctionRun(row: CoreFunctionRunRow, deduplicated =
     event_type: row.event_type,
     status: row.status,
     terminal: TERMINAL_STATUSES.has(row.status),
+    priority: row.priority,
     generation: asNumber(row.generation, 1),
     run_at: toIso(row.run_at) ?? new Date(0).toISOString(),
     expires_at: toIso(row.expires_at),
@@ -424,6 +434,10 @@ export class PostgresCoreFunctionRunStore implements CoreFunctionRunStorePort {
           )
       );
 
+      ALTER TABLE internal.core_function_runs
+        ADD COLUMN IF NOT EXISTS priority text NOT NULL DEFAULT 'normal'
+          CHECK (priority IN ('normal', 'background'));
+
       CREATE UNIQUE INDEX IF NOT EXISTS core_function_runs_idempotency
         ON internal.core_function_runs (project_id, function_name, idempotency_key);
 
@@ -504,9 +518,9 @@ export class PostgresCoreFunctionRunStore implements CoreFunctionRunStorePort {
           INSERT INTO internal.core_function_runs (
             id, project_id, function_name, event_type, idempotency_key,
             submitted_intent_sha256, payload, source, retry_policy, status,
-            generation, run_at, expires_at, next_attempt_at, max_attempts
+            generation, run_at, expires_at, next_attempt_at, max_attempts, priority
           )
-          VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, 1, $11, $12, $11, $13)
+          VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, 1, $11, $12, $11, $13, $14)
           RETURNING *
         `,
         [
@@ -523,6 +537,7 @@ export class PostgresCoreFunctionRunStore implements CoreFunctionRunStorePort {
           normalized.runAt,
           normalized.expiresAt,
           normalized.maxAttempts,
+          normalized.priority,
         ],
       );
       await client.query("COMMIT");
@@ -676,6 +691,16 @@ export class PostgresCoreFunctionRunStore implements CoreFunctionRunStorePort {
             AND run_at <= $1
             AND (next_attempt_at IS NULL OR next_attempt_at <= $1)
             AND (expires_at IS NULL OR expires_at > $1)
+            -- A background run waits while its project has a normal run due.
+            AND (priority = 'normal' OR project_id NOT IN (
+              SELECT due_normal.project_id
+              FROM internal.core_function_runs due_normal
+              WHERE due_normal.priority = 'normal'
+                AND due_normal.status IN ('scheduled', 'queued', 'retrying')
+                AND due_normal.run_at <= $1
+                AND (due_normal.next_attempt_at IS NULL OR due_normal.next_attempt_at <= $1)
+                AND (due_normal.expires_at IS NULL OR due_normal.expires_at > $1)
+            ))
           ORDER BY COALESCE(next_attempt_at, run_at), created_at
           FOR UPDATE SKIP LOCKED
           LIMIT 1
@@ -822,6 +847,7 @@ export const FUNCTION_RUN_STATUSES = new Set<CoreFunctionRunStatus>([
 
 interface NormalizedCreateInput {
   eventType: string;
+  priority: CoreFunctionRunPriority;
   payload: Record<string, unknown>;
   idempotencyKey: string;
   runAt: Date;
@@ -831,6 +857,18 @@ interface NormalizedCreateInput {
   source: Record<string, unknown>;
   submittedIntentDigest: Buffer;
   status: Extract<CoreFunctionRunStatus, "queued" | "scheduled">;
+}
+
+function normalizePriority(value: unknown): CoreFunctionRunPriority {
+  if (value == null) return "normal";
+  const priority = FUNCTION_RUN_PRIORITIES.find((known) => known === value);
+  if (!priority) {
+    throw new CoreFunctionRunError("invalid_function_run_request", 400, "priority must be normal or background", {
+      field: "priority",
+      allowed: [...FUNCTION_RUN_PRIORITIES],
+    });
+  }
+  return priority;
 }
 
 function normalizeCreateInput(
@@ -876,6 +914,7 @@ function normalizeCreateInput(
       fields: ["expires_at", "run_at"],
     });
   }
+  const priority = normalizePriority(body.priority);
   const retry = normalizeRetry(body.retry);
   const payload = asPlainObject(body.payload, "payload");
   const source = options.source ?? { type: "api" };
@@ -886,9 +925,12 @@ function normalizeCreateInput(
     run_at: body.run_at ?? null,
     expires_at: body.expires_at ?? null,
     retry: body.retry == null ? { preset: "standard" } : asPlainObject(body.retry, "retry"),
+    // Leaving priority out is the same intent as normal, so only background is hashed.
+    ...(priority === "background" && { priority }),
   };
   return {
     eventType: body.event_type,
+    priority,
     payload,
     idempotencyKey,
     runAt,

@@ -974,6 +974,34 @@ test("function apply rejects invalid schedules and host-owned schedule limit vio
   }
 });
 
+test("a background function run waits for its project's due normal runs, and for no other project's", async () => {
+  let now = new Date("2026-07-01T12:00:00.000Z");
+  const order: string[] = [];
+  const service = new CoreFunctionRunService({
+    now: () => now,
+    invoke: async (input) => {
+      order.push(input.requestId);
+      return { requestId: input.requestId, response: { status: 200 } };
+    },
+  });
+  const create = (projectId: string, key: string, options: { priority?: "background"; delaySeconds?: number } = {}) =>
+    service.create({ projectId, functionName: "worker", eventType: "x", idempotencyKey: key, ...options });
+  const batch = create("prj_a", "batch", { priority: "background" });
+  now = new Date("2026-07-01T12:00:01.000Z");
+  const other = create("prj_b", "other");
+  now = new Date("2026-07-01T12:00:02.000Z");
+  const reply = create("prj_a", "reply");
+  const later = create("prj_a", "later", { delaySeconds: 3600 });
+  assert.equal(batch.priority, "background");
+  assert.equal(reply.priority, "normal");
+
+  const claimed = [];
+  for (let run = await service.processOnce(); run; run = await service.processOnce()) claimed.push(run.run_id);
+  assert.deepEqual(claimed, [other.run_id, reply.run_id, batch.run_id], "a normal run for later holds nothing back");
+  assert.equal(order.length, 3);
+  assert.equal(later.status, "scheduled");
+});
+
 test("Core function runs cover local durable lifecycle and schedule trigger envelope", async () => {
   const invocationInputs: unknown[] = [];
   let status = 204;

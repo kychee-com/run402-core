@@ -25,6 +25,9 @@ export interface CoreFunctionRunRetryPolicy {
   max_delay_seconds?: number;
 }
 
+/** A `background` run waits while its project has a `normal` run due. */
+export type CoreFunctionRunPriority = "normal" | "background";
+
 export interface CoreFunctionRunCreateInput {
   projectId: string;
   functionName: string;
@@ -37,6 +40,8 @@ export interface CoreFunctionRunCreateInput {
   expiresAt?: string;
   retry?: CoreFunctionRunRetryPolicy;
   source?: Record<string, unknown>;
+  /** `normal` when omitted. */
+  priority?: CoreFunctionRunPriority;
 }
 
 export interface CoreFunctionRunAttempt {
@@ -68,6 +73,7 @@ export interface CoreFunctionRun {
   idempotency_key: string;
   status: CoreFunctionRunStatus;
   terminal: boolean;
+  priority: CoreFunctionRunPriority;
   generation: number;
   run_at: string;
   expires_at: string | null;
@@ -218,6 +224,7 @@ export class CoreFunctionRunService {
       idempotency_key: input.idempotencyKey,
       status: runAt.getTime() > now.getTime() ? "scheduled" : "queued",
       terminal: false,
+      priority: input.priority ?? "normal",
       generation: 1,
       run_at: iso(runAt),
       expires_at: expiresAt ? iso(expiresAt) : null,
@@ -332,11 +339,14 @@ export class CoreFunctionRunService {
   async processOnce(): Promise<CoreFunctionRun | null> {
     const now = this.#now();
     this.#expireAndRecover(now);
-    const run = [...this.#runs.values()]
+    const due = [...this.#runs.values()]
       .filter((candidate) =>
         (candidate.status === "scheduled" || candidate.status === "queued" || candidate.status === "retrying") &&
         new Date(candidate.run_at).getTime() <= now.getTime() &&
-        (!candidate.attempts.next_attempt_at || new Date(candidate.attempts.next_attempt_at).getTime() <= now.getTime()))
+        (!candidate.attempts.next_attempt_at || new Date(candidate.attempts.next_attempt_at).getTime() <= now.getTime()));
+    const projectsWithNormalDue = new Set(due.filter((candidate) => candidate.priority === "normal").map((candidate) => candidate.project_id));
+    const run = due
+      .filter((candidate) => candidate.priority === "normal" || !projectsWithNormalDue.has(candidate.project_id))
       .sort((a, b) => (a.attempts.next_attempt_at ?? a.run_at).localeCompare(b.attempts.next_attempt_at ?? b.run_at))[0];
     if (!run) return null;
 

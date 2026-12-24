@@ -40,12 +40,19 @@ export interface FunctionRunEnvelope<Payload extends Record<string, unknown> = R
   payload: Payload;
 }
 
+/**
+ * What orders a run against the other runs of its own project: a `"background"`
+ * run waits while the project has a `"normal"` run due.
+ */
+export type FunctionRunPriority = "normal" | "background";
+
 export interface FunctionRunHandle {
   run_id: string;
   function_name: string;
   event_type: string;
   status: FunctionRunStatus;
   terminal: boolean;
+  priority: FunctionRunPriority;
   generation: number;
   run_at: string;
   expires_at?: string;
@@ -100,6 +107,12 @@ export interface FunctionRunCreateOptions<Payload extends Record<string, unknown
   expiresAt?: string | Date;
   expiresAfter?: string | number;
   retry?: FunctionRunRetryPolicy;
+  /**
+   * `"background"` for work nobody is waiting for (a nightly batch, a routine
+   * pass): it starts only while the project has no `"normal"` run due.
+   * `"normal"` when omitted.
+   */
+  priority?: FunctionRunPriority;
 }
 
 interface GatewayCreateBody {
@@ -110,6 +123,7 @@ interface GatewayCreateBody {
   delay_seconds?: number;
   expires_at?: string;
   retry?: Record<string, unknown>;
+  priority?: FunctionRunPriority;
 }
 
 export class Run402FunctionRunInputError extends Error {
@@ -539,6 +553,7 @@ function normalizeCreateBody<Payload extends Record<string, unknown>>(
     body.expires_at = new Date(Date.now() + seconds * 1000).toISOString();
   }
   if (options.retry !== undefined) body.retry = normalizeRetry(options.retry);
+  if (options.priority !== undefined) body.priority = options.priority;
   return body;
 }
 

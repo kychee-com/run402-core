@@ -249,6 +249,18 @@ describe("functions.runs.create", () => {
     assert.match(String(body.expires_at), /^20\d\d-/);
   });
 
+  it("sends a run's priority as given, and none when the call names none", async () => {
+    const sent = async (options: Record<string, unknown>) => {
+      await runWithContext(activeContext(), async () =>
+        functions.runs.create("worker", { eventType: "digest.write", idempotencyKey: "digest:1", ...options }));
+      return JSON.parse(lastFetchOpts.body as string) as Record<string, unknown>;
+    };
+    assert.equal((await sent({ priority: "background" })).priority, "background");
+    // The values are the gateway's to check: an unknown one reaches it.
+    assert.equal((await sent({ priority: "low" })).priority, "low");
+    assert.equal("priority" in (await sent({})), false);
+  });
+
   it("rejects missing context before fetching", async () => {
     await assert.rejects(
       () => functions.runs.create("worker", {

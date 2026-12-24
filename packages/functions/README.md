@@ -952,6 +952,8 @@ export default async function handler(req: Request): Promise<Response> {
 
 ## `functions.runs.get` / `cancel` and `jobs.get` / `cancel` — read and stop work under way
 
+A run a person waits for and a batch nobody waits for can share a project: create the batch's runs with `functions.runs.create(name, { …, priority: "background" })`. A background run starts only while the project has no `"normal"` run due (`"normal"` is what a run is when you name none). A run under way is never stopped, and a background run is promised no start time: give one that is useless late an `expiresAt`.
+
 `functions.runs.get(run_id)` reads a function run of the project (`status`, `terminal`, `function_name`, `attempts`, `last_error`), and `functions.runs.cancel(run_id)` cancels one that has not finished; both return the run's handle. `jobs.get(job_id)` and `jobs.cancel(job_id)` do the same for a managed job (`job_id`, `job_type`, `status`, …). They use the project's key and, unlike `functions.runs.create`, need no active function run, so a site's request handler may call them too. A refusal is thrown, never read as a state: a run call throws `Run402FunctionRunPlatformError`, and a job call throws `Run402ApiError`, each with the gateway's `status` and `code`.
 
 ```ts

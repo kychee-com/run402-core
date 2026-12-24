@@ -2986,6 +2986,7 @@ class MemoryFunctionRunStore implements CoreFunctionRunStorePort {
       source: overrides.source ?? { type: "api" },
       retry_policy: overrides.retry_policy ?? { preset: "standard", max_attempts: 5 },
       status: overrides.status ?? "scheduled",
+      priority: overrides.priority ?? "normal",
       generation: overrides.generation ?? 1,
       run_at: overrides.run_at ?? now,
       expires_at: overrides.expires_at ?? null,
@@ -3028,6 +3029,7 @@ class MemoryFunctionRunStore implements CoreFunctionRunStorePort {
       payload: input.body.payload,
       source: input.source,
       status: input.body.delay_seconds ? "scheduled" : "queued",
+      priority: input.body.priority,
     }));
     this.#runs.set(run.run_id, run);
     return { httpStatus: 202 as const, run };
@@ -3418,6 +3420,7 @@ function publicRun(row: CoreFunctionRunRow): CoreFunctionRunPublicResponse {
     event_type: row.event_type,
     status: row.status,
     terminal,
+    priority: row.priority,
     generation: Number(row.generation),
     run_at: new Date(row.run_at).toISOString(),
     expires_at: row.expires_at ? new Date(row.expires_at).toISOString() : undefined,
