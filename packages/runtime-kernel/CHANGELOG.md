@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.41 (2026-12-29)
+
 - Carries every trigger that is not a schedule as the release declares it, the new `app_repo_push` (a function that checks a push to an app repo) among them.
 
 ## 0.8.39 (2026-12-23)
