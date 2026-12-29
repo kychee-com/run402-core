@@ -1,7 +1,7 @@
 {
   "owner": "core",
   "repository": "kychee-com/run402-core",
-  "revision": "9ab8626b47c3e3c6d07a89d8ac45600c854ae1b8",
+  "revision": "d57ecccff16f50ee3276fb18ade4e58d312b2cc5",
   "sources": [
     {
       "source": "packages/functions/src/auth/errors.ts",
@@ -45,7 +45,7 @@
     },
     {
       "source": "packages/functions/src/db.ts",
-      "sourceDigest": "63da04c791bd5fdfd94e1904e1e4714ff09846b77edb066c74143005036e32af",
+      "sourceDigest": "26d60da23730212dacab9c82d84315cf8b18734791cd492c9d24c99c7068da35",
       "codes": [
         "R402_DB_QUERY_ERROR",
         "R402_DB_SQL_ERROR",
