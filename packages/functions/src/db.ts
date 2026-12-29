@@ -782,7 +782,9 @@ export interface SqlBatchResult {
  * gateway stops it after 15 seconds instead of 300. Because it can change
  * nothing, a read-only call that has had no answer for 17 seconds (a stalled
  * connection, never a slow query) is sent once more, on a new connection.
- * Mark the reads a page waits on.
+ * Mark the reads a page waits on. A statement stopped at its limit throws
+ * `remote_code: "SQL_STATEMENT_TIME_LIMIT"`, the limit at
+ * `err.body.details.limit_ms`.
  */
 export interface SqlOptions {
   readOnly?: boolean;

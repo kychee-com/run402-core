@@ -163,6 +163,8 @@ const { rows, row_count } = await adminDb().sql(
 
 Returns `AdminSqlResult` (exported type): `{ status, schema, rows, row_count, fields, statements, warnings }` — snake_case on the wire. For SELECT, `rows` is the result set and `row_count` is the row count. For INSERT/UPDATE/DELETE, `rows` is `[]` and `row_count` is the affected count — unless the statement uses `RETURNING`, in which case `rows` carries the returned rows. `fields` lists the result columns (`{ name, type }`) so even an empty SELECT conveys its shape. `statements` lists each statement's command tag and count in order, and `warnings` carries the gateway's result-preserving warnings (`SCHEMA_CHANGE_OUTSIDE_MIGRATION`, `MULTI_STATEMENT_TEXT_BODY`, `ROUTE_RETIRING`), each with `next_actions`. `actor` and `role` are present only on `db().sql()`.
 
+On Run402 Cloud a statement has a time limit: 300 s on `adminDb()`, 15 s on `db()` and with `readOnly: true`. One stopped at its limit throws `R402DbError` with `remote_code: "SQL_STATEMENT_TIME_LIMIT"` and the limit at `err.body.details.limit_ms`: the SQL is valid and too slow, so narrow it or add an index rather than send it again.
+
 The result is the **envelope, never a bare row array** — iterating the result itself or reading `.length` on it silently yields nothing; destructure `rows`. A 2xx whose body is not `{ rows: [...] }` throws `R402DbError` with `code: "R402_DB_SQL_RESULT_SHAPE"` rather than resolving. An omitted or **empty** `params` array sends the query as `text/plain` with no parameter binding, so `$1` placeholders fail server-side — pass a non-empty array whenever the query uses placeholders.
 
 ## `auth.user()` — caller identity
