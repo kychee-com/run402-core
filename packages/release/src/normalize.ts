@@ -105,6 +105,9 @@ export function normalizePortableReleaseState(state: PortableReleaseState): Port
 export function normalizeFunctionTriggers(triggers: readonly FunctionTriggerSpec[] = []): FunctionTriggerSpec[] {
   return [...triggers]
     .map((trigger) => {
+      if (trigger.type === "app_repo_push") {
+        return { id: trigger.id, type: "app_repo_push" as const, repo: trigger.repo };
+      }
       const run = {
         event_type: trigger.run.event_type,
         payload: trigger.run.payload ?? {},

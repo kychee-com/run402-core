@@ -136,10 +136,38 @@ describe("app_repo function triggers", () => {
     validateReleaseSpec(specWith({ ...base, paths: ["x".repeat(1024)] }));
   });
 
-  it("names all three trigger types for an unknown type", () => {
+  it("names every trigger type for an unknown type", () => {
     assert.throws(
       () => validateReleaseSpec(specWith({ ...base, type: "webhook" })),
-      isInvalidAt(`${AT}.type`, /schedule, email or app_repo/),
+      isInvalidAt(`${AT}.type`, /schedule, email, app_repo or app_repo_push/),
     );
+  });
+});
+
+describe("app_repo_push function triggers", () => {
+  const push = { id: "check", type: "app_repo_push", repo: "*" };
+
+  it("accepts a push check on a named repo and on every repo, and materializes it as declared", () => {
+    validateReleaseSpec(specWith(push));
+    validateReleaseSpec(specWith({ ...push, repo: "default" }, true));
+    const state = materializeRelease({ spec: specWith(push) });
+    assert.deepEqual(state.functions[0]?.triggers, [{ id: "check", type: "app_repo_push", repo: "*" }]);
+  });
+
+  it("refuses a run, paths and any other trigger's field, naming the field", () => {
+    assert.throws(() => validateReleaseSpec(specWith({ ...push, run: { event_type: "x" } })), isInvalidAt(`${AT}.run`, /remove run/));
+    assert.throws(() => validateReleaseSpec(specWith({ ...push, paths: ["people/"] })), isInvalidAt(`${AT}.paths`));
+    assert.throws(() => validateReleaseSpec(specWith({ ...push, cron: "* * * * *" })), isInvalidAt(`${AT}.cron`));
+  });
+
+  it("takes an app repo name or \"*\" and no other pattern", () => {
+    assert.throws(() => validateReleaseSpec(specWith({ ...push, repo: "family-*" })), isInvalidAt(`${AT}.repo`, /"\*"/));
+    assert.throws(() => validateReleaseSpec(specWith({ id: "check", type: "app_repo_push" })), isInvalidAt(`${AT}.repo`));
+  });
+
+  it("a release that adds or drops the check differs in its triggers", () => {
+    const from = materializeRelease({ spec: specWith(base) });
+    const to = materializeRelease({ spec: specWith(push) });
+    assert.notDeepEqual(from.functions[0]?.triggers, to.functions[0]?.triggers);
   });
 });

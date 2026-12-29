@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add the function trigger type `{ id, type: "app_repo_push", repo }`, which makes a function the push check of an app repo: the host calls it before a push lands, and the push lands only if it accepts. `repo` is an app repo name or `"*"`. It takes no `run`, `paths`, schedule or mailbox field; validation names the field to remove. Materialization carries it as declared, and the JSON Schema lists it.
+
 ## 0.1.2 – 0.12.0
 
 One heading for every release in this range: their entries were recorded together and are not split per version.

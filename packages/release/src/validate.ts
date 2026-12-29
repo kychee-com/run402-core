@@ -283,8 +283,21 @@ function validateFunctionTriggers(value: unknown, resource: string): void {
         );
       }
       if (trigger.paths !== undefined) validateAppRepoTriggerPaths(trigger.paths, `${path}.paths`);
+    } else if (trigger.type === "app_repo_push") {
+      for (const key of ["cron", "timezone", "misfire_policy", "overlap_policy", "mailbox", "events", "paths", "run"]) {
+        if (trigger[key] !== undefined) {
+          throw invalid(`${path}.${key}`, `app_repo_push triggers take only id, type and repo: the function is called before the push lands and answers it, so remove ${key}`);
+        }
+      }
+      if (!isValidAppRepoTriggerRepo(trigger.repo)) {
+        throw invalid(
+          `${path}.repo`,
+          "function trigger repo must be an app repo name (1-64 characters of a-z, 0-9, '.', '_' or '-', starting with a letter or digit, not ending in .git) or \"*\" for every repo of the project",
+        );
+      }
+      continue;
     } else {
-      throw invalid(`${path}.type`, "function trigger type must be schedule, email or app_repo");
+      throw invalid(`${path}.type`, "function trigger type must be schedule, email, app_repo or app_repo_push");
     }
     if (!isRecord(trigger.run)) throw invalid(`${path}.run`, "function trigger run must be an object");
     rejectUnknownKeys(trigger.run, `${path}.run`, ["event_type", "payload", "retry", "expires_after_seconds"]);

@@ -180,7 +180,24 @@ export interface FunctionAppRepoTriggerSpec {
   run: FunctionTriggerRunSpec;
 }
 
-export type FunctionTriggerSpec = FunctionScheduleTriggerSpec | FunctionEmailTriggerSpec | FunctionAppRepoTriggerSpec;
+/**
+ * Makes the function the push check of an app repo: a write to the repo that
+ * is not made with the project's own service key is put to the function
+ * before `main` moves, and lands only if it answers `{ accept: true }`.
+ * `repo: "*"` means every repo of the project, those created later included.
+ * The function is called directly, so the trigger takes no `run`.
+ */
+export interface FunctionAppRepoPushTriggerSpec {
+  id: string;
+  type: "app_repo_push";
+  repo: string;
+}
+
+export type FunctionTriggerSpec =
+  | FunctionScheduleTriggerSpec
+  | FunctionEmailTriggerSpec
+  | FunctionAppRepoTriggerSpec
+  | FunctionAppRepoPushTriggerSpec;
 
 export type DetectSource = "accept-language" | `cookie:${string}`;
 
