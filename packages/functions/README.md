@@ -641,6 +641,16 @@ await events.emit("payment_failed", { order_id }, { severity: "critical" });
 
 It is your judgement and is sent unchanged: omitted is stored as `info`, and the platform never infers or raises it. It is what a person's alert rule filters on (`min_severity`), and what reduces to one message per window or pages the escalation ladder — so declare it here instead of writing your own throttling or paging branch. The response echoes the stored `severity` (on a replay, the original's). Needs Run402 Cloud; Run402 Core ignores the field.
 
+**Alerts a person reads.** Put the sentence in the payload's `summary` and what to do about it in `to_do`. A Telegram message shows the summary, then `To do: …`, and leaves the other fields to the feed; without a summary it shows up to four fields, `to_do` first and the rest by the alphabet:
+
+```ts
+await events.emit("queue_stopped", {
+  summary: "The import queue has stopped: 20 files wait.",
+  to_do: "Restart the worker: https://app.example.com/admin",
+  waiting: 20,
+}, { severity: "warn" });
+```
+
 **Response shape** — both a fresh emit (`201`) and an idempotent replay (`200`) return this:
 
 ```ts
