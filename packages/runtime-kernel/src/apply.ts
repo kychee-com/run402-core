@@ -511,10 +511,10 @@ function bundleMetadataFromSpec(
     schedule: null,
     schedule_meta: null,
     triggers: (spec.triggers ?? []).map((trigger) => {
-      // Email and app-repo triggers are carried as declared: their events come
-      // from the host (Run402 Cloud's mail and app repos), never from the
-      // kernel's scheduler.
-      if (trigger.type === "email" || trigger.type === "app_repo") {
+      // Every trigger but a schedule is carried as declared: email, app-repo
+      // and push-check triggers are the host's (Run402 Cloud's mail and app
+      // repos) to fire, never the kernel's scheduler.
+      if (trigger.type !== "schedule") {
         return { ...trigger };
       }
       const scheduleTrigger = validateCoreFunctionScheduleTrigger({ functionName: name, trigger });

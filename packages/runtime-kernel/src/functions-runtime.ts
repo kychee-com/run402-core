@@ -4,8 +4,6 @@ import type {
 } from "@run402/functions";
 import type {
   ContentRefHex,
-  FunctionAppRepoTriggerSpec,
-  FunctionEmailTriggerSpec,
   FunctionSpec,
   FunctionScheduleTriggerSpec,
   FunctionTriggerSpec,
@@ -197,10 +195,10 @@ export interface CoreFunctionScheduleTriggerMetadata extends FunctionScheduleTri
   schedule_meta: CoreFunctionScheduleMetadata;
 }
 
+/** A schedule with its metadata, or any other trigger as the release declares it (the host fires those). */
 export type CoreFunctionTriggerMetadata =
   | CoreFunctionScheduleTriggerMetadata
-  | FunctionEmailTriggerSpec
-  | FunctionAppRepoTriggerSpec;
+  | Exclude<FunctionTriggerSpec, FunctionScheduleTriggerSpec>;
 
 export interface CoreAstroSsrRuntimeCapability {
   capability: "core-astro-ssr";

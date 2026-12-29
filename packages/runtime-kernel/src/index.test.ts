@@ -856,6 +856,16 @@ test("function apply carries app-repo function triggers as declared, without sch
   ]);
 });
 
+test("function apply carries a push-check trigger as declared: the host calls it, the kernel never does", async () => {
+  const spec = prebundledFunctionSpec("f".repeat(64), 12);
+  spec.functions.replace.api.triggers = [{ id: "check", type: "app_repo_push", repo: "*" }];
+
+  const plan = await createApplyPlan(new MemoryRuntimePorts({ contentPresent: true }), { spec });
+  const bundle = plan.function_effects?.bundles.find((entry) => entry.name === "api");
+
+  assert.deepEqual(bundle?.triggers, [{ id: "check", type: "app_repo_push", repo: "*" }]);
+});
+
 test("a function's tools are part of the plan's identity, which is the release format's own digest", async () => {
   const tool = { name: "add_note", description: "Add a note.", input: { type: "object", properties: { text: { type: "string" } } } };
   const withTools = (tools: unknown[]) => {
