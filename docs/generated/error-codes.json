@@ -1,7 +1,7 @@
 {
   "owner": "core",
   "repository": "kychee-com/run402-core",
-  "revision": "d57ecccff16f50ee3276fb18ade4e58d312b2cc5",
+  "revision": "663de39548d0de417a781244b51c2cf0122f8155",
   "sources": [
     {
       "source": "packages/functions/src/auth/errors.ts",
@@ -30,7 +30,7 @@
     },
     {
       "source": "packages/functions/src/auth/index.ts",
-      "sourceDigest": "8d8e99b908c1b8f9feea697751d83b9d557765a3c70a2302dcf62693ab6f3741",
+      "sourceDigest": "411f68954c7b4a001252f14cda3eddcbec8080dea4d24f157c26b12df76b40c7",
       "codes": [
         "R402_AUTH_FRESHNESS_REQUIRED"
       ]
