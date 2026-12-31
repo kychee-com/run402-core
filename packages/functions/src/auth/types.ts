@@ -129,7 +129,15 @@ export interface TenantAssertionRef {
  *  Plus the new `passkey_rp_scope` and `tenant_assertions` (tenant provenance,
  *  which the old endpoint conflated into `has_password`/`identities`). */
 export interface AccountSecurity {
-  user: Actor;
+  user: Actor & {
+    /** The name the account's identity provider gave with a sign-in (Google's
+     *  profile name, or the one Apple gives at the first sign-in of an app);
+     *  `null` when none did, as for a code by email. It is what the provider
+     *  holds, not a checked legal name: offer it to be corrected. */
+    displayName: string | null;
+    /** The address of the picture the identity provider gave, or `null`. */
+    avatarUrl: string | null;
+  };
   has_run402_password: boolean;
   run402_passkey_count: number;
   has_run402_passkey_for_current_rp: boolean | null;

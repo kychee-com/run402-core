@@ -898,6 +898,25 @@ describe("auth.account.getSecurity / requireSecurity (Section 4.3)", () => {
     ]);
   });
 
+  it("carries the name and picture the identity provider gave, and null when it gave none", async () => {
+    const read = (user: Record<string, unknown>) =>
+      inContext({}, () =>
+        withMockFetch(
+          () => Response.json({ ...projection, user: { ...projection.user, ...user } }),
+          () => auth.account.getSecurity(),
+        ),
+      );
+    const given = await read({ display_name: "Rosa Klein", avatar_url: "https://pictures.example/rosa.png" });
+    assert.equal(given!.user.displayName, "Rosa Klein");
+    assert.equal(given!.user.avatarUrl, "https://pictures.example/rosa.png");
+    assert.equal(given!.user.id, sampleActor.id);
+    for (const none of [{}, { display_name: null, avatar_url: null }, { display_name: "  ", avatar_url: "" }]) {
+      const result = await read(none);
+      assert.equal(result!.user.displayName, null);
+      assert.equal(result!.user.avatarUrl, null);
+    }
+  });
+
   it("sends apikey + an actor Bearer to /auth/v1/account/security", async () => {
     let seenUrl = "";
     let seenHeaders: Record<string, string> = {};

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`auth.account.getSecurity()` carries the name the identity provider gave.** Its `user` has `displayName` and `avatarUrl` beside the actor's fields: the name and picture of the Google account, or the name Apple gives at an app's first sign-in, and `null` when the account has none. It is what the provider holds, so offer the name to be corrected.
 - **A statement that ran out of time says so.** On Run402 Cloud, `db().sql()` and `adminDb().sql()` throw `R402DbError` with `remote_code: "SQL_STATEMENT_TIME_LIMIT"` and the limit at `err.body.details.limit_ms` for a statement stopped at its time limit (15 s on `db()` and with `readOnly`, else 300 s). It was `VALIDATION_FAILED`, like a syntax error. The code is the gateway's, so every published version receives it.
 
 ## 4.38.0 (2026-12-24)

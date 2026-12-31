@@ -763,8 +763,19 @@ async function getSecurity(): Promise<AccountSecurity | null> {
     | (Omit<AccountSecurity, "user"> & { user?: unknown })
     | null;
   if (!data) return null;
-  // The route returns a `user` projection; the SDK overlays the richer Actor.
-  return { ...data, user: actor };
+  // The Actor is richer than the route's `user` and wins; the route alone has
+  // the profile the identity provider gave.
+  const profile = (data.user ?? {}) as { display_name?: unknown; avatar_url?: unknown };
+  const given = (value: unknown): string | null =>
+    typeof value === "string" && value.trim() ? value : null;
+  return {
+    ...data,
+    user: {
+      ...actor,
+      displayName: given(profile.display_name),
+      avatarUrl: given(profile.avatar_url),
+    },
+  };
 }
 
 /** Throwing variant of `getSecurity()` (§4.3). */
